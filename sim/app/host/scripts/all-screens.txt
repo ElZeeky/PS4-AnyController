@@ -1,0 +1,85 @@
+# Visits every screen of the companion and saves one screenshot of each.
+wait 20
+shot build/sim/shots/01-home-diagnostics.ppm
+tap CROSS
+wait 4
+shot build/sim/shots/02-diag-guide.ppm
+tap R1
+wait 3
+shot build/sim/shots/03-diag-integrity.ppm
+tap L1
+tap R1
+tap R1
+wait 3
+shot build/sim/shots/04-diag-transport.ppm
+tap SQUARE
+wait 3
+shot build/sim/shots/05-diag-players.ppm
+tap CIRCLE
+wait 4
+tap DOWN
+wait 3
+shot build/sim/shots/06-controllers.ppm
+tap CROSS
+stick 70 50 200 160
+trigger 120 255
+hold L1 4
+wait 6
+shot build/sim/shots/07-tester.ppm
+stick 128 128 128 128
+trigger 0 0
+tap CIRCLE
+wait 5
+hold SQUARE 45
+wait 5
+shot build/sim/shots/07b-tester-reset.ppm
+hold CIRCLE 45
+wait 6
+tap DOWN
+wait 3
+shot build/sim/shots/08-support.ppm
+tap CROSS
+wait 4
+shot build/sim/shots/09-support-review.ppm
+tap CROSS
+wait 4
+shot build/sim/shots/09b-support-saved.ppm
+tap CIRCLE
+tap DOWN
+tap CROSS
+wait 4
+shot build/sim/shots/10-settings.ppm
+tap DOWN
+tap DOWN
+tap DOWN
+tap DOWN
+tap DOWN
+tap DOWN
+tap DOWN
+tap CROSS
+wait 4
+shot build/sim/shots/10b-remap.ppm
+tap CIRCLE
+tap CIRCLE
+wait 4
+tap DOWN
+tap CROSS
+wait 4
+shot build/sim/shots/11-installation.ppm
+tap RIGHT
+tap CROSS
+wait 3
+shot build/sim/shots/11b-restore-confirm.ppm
+tap CIRCLE
+tap LEFT
+tap CROSS
+wait 3
+shot build/sim/shots/12-install-confirm.ppm
+tap CIRCLE
+tap CIRCLE
+tap OPTIONS
+wait 3
+shot build/sim/shots/13-quit-confirm.ppm
+tap CIRCLE
+tap OPTIONS
+tap CROSS

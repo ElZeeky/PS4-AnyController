@@ -41,6 +41,7 @@ typedef struct xcp_usb_device_info {
 #define XCP_USB_OK          0
 #define XCP_USB_NO_DATA     1   /* nothing pending right now, try again later */
 #define XCP_USB_DISCONNECT  (-2)
+#define XCP_USB_SOURCE_REMOVED (-3) /* explicit removal reported by a receiver */
 #define XCP_USB_ERROR       (-1)
 
 /*
@@ -90,6 +91,7 @@ typedef struct xcp_usb_backend {
      *   XCP_USB_OK          -> *out_len set, buffer filled
      *   XCP_USB_NO_DATA     -> nothing within timeout_ms
      *   XCP_USB_DISCONNECT  -> device went away, handle is now dead
+     *   XCP_USB_SOURCE_REMOVED -> a receiver explicitly reported pad removal
      */
     int  (*read)(void *ctx, void *handle, uint8_t *buf, size_t buf_len,
                  size_t *out_len, int timeout_ms);

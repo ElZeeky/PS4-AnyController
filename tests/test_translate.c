@@ -291,8 +291,7 @@ XCP_TEST(xbox360_menu_sticks_guide_dpad)
              0, 0, 0, 0, 0, 0);
     XCP_CHECK_EQ_INT(xcp_decode(XCP_CTRL_XBOX360, buf, 20, NULL, &s), 1);
     XCP_CHECK_EQ_HEX(s.buttons,
-                     XCP_BTN_OPTIONS | XCP_BTN_SHARE | XCP_BTN_L3 | XCP_BTN_R3 |
-                     XCP_BTN_TOUCHPAD);
+                     XCP_BTN_OPTIONS | XCP_BTN_SHARE | XCP_BTN_L3 | XCP_BTN_R3);
 
     /* Guide -> PS bit (upstream guess, see OPEN-2). */
     make_360(buf, 0, XCP_360_GUIDE, 0, 0, 0, 0, 0, 0);
@@ -320,9 +319,14 @@ XCP_TEST(xbox360_l3r3_chord_is_touchpad_click)
     XCP_CHECK_EQ_INT(xcp_decode(XCP_CTRL_XBOX360, buf, 20, NULL, &s), 1);
     XCP_CHECK_EQ_HEX(s.buttons, XCP_BTN_R3);
 
-    /* L3+R3 together: touchpad click appears alongside them. */
+    /* The shortcut is opt-in. Both stick clicks reach the game by default. */
     make_360(buf, XCP_360_L3 | XCP_360_R3, 0, 0, 0, 0, 0, 0, 0);
     XCP_CHECK_EQ_INT(xcp_decode(XCP_CTRL_XBOX360, buf, 20, NULL, &s), 1);
+    XCP_CHECK_EQ_HEX(s.buttons, XCP_BTN_L3 | XCP_BTN_R3);
+    xcp_config cfg;
+    xcp_config_default(&cfg);
+    cfg.touchpad_chord = 1;
+    XCP_CHECK_EQ_INT(xcp_decode(XCP_CTRL_XBOX360, buf, 20, &cfg, &s), 1);
     XCP_CHECK_EQ_HEX(s.buttons, XCP_BTN_L3 | XCP_BTN_R3 | XCP_BTN_TOUCHPAD);
 }
 
@@ -532,8 +536,7 @@ XCP_TEST(xboxone_view_stickclicks_and_dpad_bits)
     XCP_CHECK_EQ_INT(xcp_decode(XCP_CTRL_XBOXONE, buf, 18, NULL, &s), 1);
     XCP_CHECK_EQ_HEX(s.buttons,
                      XCP_BTN_SHARE | XCP_BTN_TRIANGLE | XCP_BTN_L3 |
-                     XCP_BTN_R3 | XCP_BTN_RIGHT | XCP_BTN_DOWN |
-                     XCP_BTN_TOUCHPAD);
+                     XCP_BTN_R3 | XCP_BTN_RIGHT | XCP_BTN_DOWN);
 }
 
 /* ---------------------------------------------------------------------------
@@ -869,10 +872,21 @@ XCP_TEST(gip_guide_message_is_decoded)
 XCP_TEST(wireless_360_receiver_is_not_treated_as_gip)
 {
     XCP_CHECK_EQ_INT(xcp_controller_type_for_ids(0x045E, 0x0719), XCP_CTRL_NONE);
-    /* Even if its interface looks like nothing we know. */
     XCP_CHECK_EQ_INT(xcp_controller_type_for_interface(0x045E, 0x0719,
                                                        0xFF, 0x5D, 0x81, 1),
+                     XCP_CTRL_XBOX360_WIRELESS);
+    XCP_CHECK_EQ_INT(xcp_controller_type_for_interface(0x045E, 0x0719,
+                                                       0xFF, 0x47, 0xD0, 1),
                      XCP_CTRL_NONE);
+    uint8_t data[32] = {0,1,0,0,0,20,0,0x10};
+    xcp_pad_state state;
+    XCP_CHECK_EQ_INT(xcp_decode(XCP_CTRL_XBOX360_WIRELESS,data,sizeof(data),NULL,&state),1);
+    XCP_CHECK_EQ_HEX(state.buttons,XCP_BTN_CROSS);
+    XCP_CHECK_EQ_INT(xcp_xbox360_wireless_frame(data,23),0);
+    const uint8_t absent[] = {0x08,0x00};
+    const uint8_t present[] = {0x08,0x80};
+    XCP_CHECK_EQ_INT(xcp_xbox360_wireless_frame(absent,sizeof(absent)),-1);
+    XCP_CHECK_EQ_INT(xcp_xbox360_wireless_frame(present,sizeof(present)),0);
 }
 
 XCP_TEST(switch_pro_12bit_sticks)

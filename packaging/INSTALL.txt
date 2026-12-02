@@ -57,18 +57,21 @@ Seen working in a tester log:
     created and fed; sticks, D-pad and LB/RB appear in the log. Face buttons
     and triggers were not pressed in that run.
 
-Failing:
-    DualSense 054C:0CE6 (PS4 9.00 and 10.01) and Logitech Dual Action
-    046D:C216 (PS4 9.00). The controller opens but sends no data to the
-    payload. The cause is not known yet. This build tries recovery steps and
-    writes each one to the log; if you test one of these, please send
-    /data/AnyController.log.
+Open hardware cases:
+    Wired DualSense 054C:0CE6. Earlier tester logs show failed interrupt reads.
+    The updated experimental USB path needs a real console test.
+    Logitech Dual Action 046D:C216 on 9.00. The interface opened, but the tester
+    log has no decoded input. Press buttons and move the sticks during testing.
+
+Experimental:
+    Official Xbox 360 USB wireless receiver 045E:0719, single controller.
+    A Play & Charge cable supplies power and is not a USB receiver.
 
 Unsupported:
     DualSense/Edge adaptive triggers, haptics, LEDs, mic mute, battery state and
     touchpad coordinates. The virtual pad is input-only, on every firmware.
     DS4/DS4-mode pads are left to the console's native driver.
-    PS3 pads, the Xbox 360 wireless receiver, steering wheels, keyboards and mice.
+    PS3 pads, wheel-specific input, keyboards and mice.
 
 Untested:
     DualSense Edge 054C:0DF2 basic input, Xbox One/Series GIP including 13.52
@@ -102,6 +105,10 @@ A few seconds later the console behaves as if a DS4 had just been plugged in:
 "Who's using this controller?" appears. Pick your user and press a button on the
 controller to accept it. The pad is now player 1 everywhere.
 
+If nothing appears, press any button on the controller once and wait a few
+seconds: some pads send nothing until something changes. Generic USB pads show
+the prompt without that.
+
 
 Step 3 - make it automatic (optional)
 -------------------------------------
@@ -117,11 +124,28 @@ AutoRun queue. Or edit /data/GoldHEN/payloads.ini by hand and add this line
 Touchpad click
 --------------
 
-A DualSense's own touchpad click passes straight through. On a controller with
-no touchpad, the virtual DS4's touchpad CLICK is fired by an L3+R3 chord:
-program a back button (e.g. M3) on the controller to an "L3+R3" macro, and one
-press does it. A held L3+R3 also works. On an Xbox Series pad the Share button
-maps to the DS4 Share button.
+A DualSense's physical touchpad click is decoded when wired input is available.
+On compatible Xbox modes, Companion can enable L3+R3 as a touchpad click.
+The option defaults to off. Leave it off when a game uses simultaneous stick
+clicks. On Xbox Series, the Share button maps to the DS4 Share button.
+
+
+Manage it from the console (optional)
+------------------------------------
+
+AnyController-Companion.pkg is a PS4 application. Install it like any homebrew
+pkg, launch it from the XMB, and use it to copy this payload into
+/data/payloads, verify what landed, keep a rollback copy, edit the settings and
+add the payload to GoldHEN's AutoRun list. Doing everything by hand still works
+exactly as described above.
+
+Configuration file
+------------------
+
+The payload keeps its settings in /data/AnyController.ini and writes the
+documented defaults there on first run. Deadzone, trigger threshold, the axis
+rules and the Manba workaround are in that file. It is re-read every 2 s, so an
+edit applies without restarting the payload - no reboot needed.
 
 
 How to stop it

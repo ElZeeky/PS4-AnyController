@@ -220,8 +220,11 @@ never sends a decodable report does not create a virtual pad.
 | `gave up after 3 AddDevice attempts` | the kernel log never named a device after three tries, so no more are created (each one may have left an unnamed pad). Replug the controller to start over |
 | `no supported controller found; USB bus now:` | printed every 10 s while nothing usable is connected; the lines below are everything the console sees. A controller missing from that list is not visible to the console at all |
 | `reports arrive but none decode as ...` | the controller sends data the decoder does not recognise; the line shows the first bytes of one report - send it |
-| `open strategy N: ...` / `no report with strategy N` / `strategy N ... delivered a report` | the DualSense / Generic HID recovery steps: each failed open tries the next variant and the one that works is kept. Send these lines |
-| `DualSense probe: GET_REPORT(feature 0x05) ... -> N` | a read-only request used to tell "the endpoint is the problem" (this works, reads do not) from "the device is being reset" (both fail) |
+| `open strategy N: ...` / `no report with strategy N` / `strategy N ... delivered a report` | the Generic HID recovery steps: each failed open tries the next variant and the one that works is kept. Send these lines |
+| `interrupt IN EP 0x.. is unusable` / `control polling works` / `control polling failed` | the DualSense's interrupt endpoint cannot be read through the console's USB layer, so the payload tries to poll its input report over the control pipe. Send these lines, and say whether the pad then worked |
+| `klog: the TCP server relayed nothing; reading /dev/klog too` | GoldHEN's log server accepted the connection but sent nothing (another payload may hold the log), so the kernel log device is read as well for this identification |
+| `Microsoft OS string asked: N` | a harmless request sent to Xbox-protocol pads; some receivers choose their USB mode (Xbox 360 or Switch Pro) depending on whether the host asks for it |
+| `DualSense probe: GET_REPORT(feature 0x05) ... -> N` | a read-only request used to tell "the endpoint is the problem" (this works, reads do not) from "the device is being reset" (both fail). On the PS4 13.52 log it returned 41 on every open, which pointed at the endpoint |
 | `reading interrupt IN on EP 0x.. of interface ..` | what it settled on. If reports then never arrive, this line is the one to change |
 | `input source dropped (disconnect)` | the receiver was unplugged or a transfer failed; it is reopened on the next scan |
 
@@ -246,16 +249,17 @@ plugged in: **"Who's using this controller?"** appears and you pick the user **o
 PS4**. Then the virtual pad is that user's controller - menus, sign-in, notifications,
 games, PS button included.
 
+If nothing appears, press any button on the controller once: some pads send nothing
+until something changes (a Generic HID pad creates its virtual pad as soon as it opens,
+so it does not need that).
+
 The console decides which player number it is. With the DS4 still connected you may end
 up with two controllers on the same user; turn the DS4 off (`PS` → `Sound/Devices` →
 `Turn Off Device`) and the virtual pad is what is left.
 
-Motion, the light bar and the touch pad **surface** of the virtual pad are neutral/absent:
-only buttons, sticks and triggers are fed. The **touchpad click** *is* available, emitted
-from a **chord: L3 and R3 held together at the same time**. Program a back button (e.g.
-M3) to an `L3+R3` macro on the controller so one press fires it; the payload latches that
-click for a moment so a game sees it even though the macro only pulses it. The DS4 can
-still be used as before.
+Motion, light bar and touch-surface positions are outside the virtual input
+supported here. On compatible Xbox modes, use the optional L3+R3 touchpad click
+setting in Companion. It defaults to off so games receive both stick clicks.
 
 ---
 
@@ -315,10 +319,7 @@ If a clean in-console stop is wanted later, the small options are a sentinel fil
 idle timeout - all of which would `DeleteDevice` and then leave the loop. None is built in
 today.
 
-**Touchpad chord.** The virtual DS4's touchpad **click** is produced when **L3 and R3 are
-held together**. The Xbox report has no touchpad of its own, and the controller's M1..M4
-buttons are firmware macros (they only ever emit existing buttons), so a chord is what
-drives it. A short L3+R3 macro pulse is enough - the payload latches the click for ~250 ms
-so a game registers it, and hides the loose L3/R3 while latched. A game that itself uses
-L3+R3 will see the touchpad instead, which is the one trade-off to know.
+**Touchpad chord.** On compatible Xbox modes, enable L3+R3 in Companion if a
+game requires touchpad click. The gesture consumes both stick clicks while active.
+Leave it disabled in games that use L3+R3 for another action.
 

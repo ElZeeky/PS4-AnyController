@@ -2,20 +2,16 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Payload binary: GPL-3.0](https://img.shields.io/badge/payload_binary-GPL--3.0-orange.svg)](NOTICE)
-[![Firmware: 9.00, 11.00 and 13.52](https://img.shields.io/badge/firmware-9.00_%7C_11.00_%7C_13.52_seen_working-informational.svg)](#requirements)
+[![Controller and firmware evidence](https://img.shields.io/badge/compatibility-evidence-informational.svg)](docs/COMPATIBILITY.md)
+
+
 [![Platform: PS4 · GoldHEN](https://img.shields.io/badge/platform-PS4_%7C_GoldHEN-003791.svg)](#requirements)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2.svg)](https://discord.gg/4TtyCpdgFq)
 
-Use a **wired controller** (see [Compatibility](#compatibility) for which ones are confirmed) as **PLAYER 1** on a jailbroken **PS4** — in every screen:
-home, settings, sign-in and games. A real DualShock 4 can stay connected and usable.
+PS4-AnyController lets supported third-party USB controllers provide input on a PS4 running GoldHEN. Support depends on the controller, USB mode and console firmware. See the [compatibility matrix](docs/COMPATIBILITY.md) for the evidence behind each result.
 
-It runs as a **GoldHEN payload** (`AnyController.elf`) and creates a **virtual DualShock 4**
-through Sony's own virtual-device API, so the system itself sees your controller
-everywhere, not just inside a game. Confirmed working on a real firmware 11.00 console;
-the current build also creates the pad through the direct API, without the older callsite
-patch, on 11.00. Tester logs show the same direct API path creating and feeding the pad on
-firmware 9.00 (a GameSir T4 receiver in Switch Pro mode) and on firmware 13.52 (a GameSir
-Nova Lite receiver in Xbox 360 mode).
+This branch includes the development version of [AnyController Companion](docs/APP.md), compatibility fixes and improved diagnostics. The [Releases page](https://github.com/ElZeeky/PS4-AnyController/releases) shows the builds available for download. See the [next beta notes](docs/NEXT-BETA.md) for the status of those changes.
+
 
 > Based on [crucifix86/xbox_controller_plugin](https://github.com/crucifix86/xbox_controller_plugin)
 > (MIT). That project gives the pad player **2**; this is about player **1**. See [NOTICE](NOTICE).
@@ -24,89 +20,34 @@ Nova Lite receiver in Xbox 360 mode).
 
 ## Features
 
-- **System-wide** — works on the home screen, in settings, at sign-in, in notifications and
-  in games, not only in-game.
-- **A real virtual DS4** — the console treats it like a DualShock 4 plugged in over USB;
-  nothing is faked at the game level, and your real DS4 keeps working.
-- **You pick the user** — the device is created *unassigned*, so the console's own
-  "Who's using this controller?" prompt decides the profile.
-- **Safe by design** — it only ever reports what the controller sends; if `sceUsbd` or the
-  virtual-device API is unavailable it says so and stops, touching nothing.
-- **No permanence** — the optional firmware-specific patch lives only in the payload
-  process's RAM; nothing is written outside `/data/`.
-- **Unknown HID gamepads too** — if the report descriptor declares buttons, sticks and a
-  hat, the fallback decodes it by field offsets; no clone-specific table is needed.
-- **Testable off-console** — a PC inspector exercises the same decoder (105 tests / 639 checks).
-
----
+- USB input through a virtual DualShock 4 for supported configurations.
+- Built-in Xbox, Switch and DualSense report decoders, plus descriptor-based Generic HID decoding.
+- Configurable deadzones, trigger thresholds and button mapping. Companion also manages per-device presets.
+- A native Companion with installation, restore, input testing, optional AutoRun and local support reports.
+- A PC Inspector for capturing or replaying input, including Generic HID replay with its binary report descriptor.
 
 ## Requirements
 
-- A PS4 on firmware **11.00** (confirmed, including the direct API path), or **9.00** or
-  **13.52** (direct API path seen working in tester logs), with **GoldHEN v2.4b18.10 or
-  later**.
-- A **wired controller**. The decoder understands the Xbox 360, Xbox One/Series,
-  DualSense/DualSense Edge, Switch PDP and Switch Pro (`057E:2009`, report `0x30`) layouts,
-  including clones that use them. Unknown HID gamepads are also tried from their report
-  descriptor when the interface exposes a standard gamepad collection. Decoding a layout is
-  not the same as a confirmed console run; see [Compatibility](#compatibility).
-- On the **Manba One V2**, going from Switch mode back to wired PC leaves its face bits
-  rotated until the pad is power-cycled; the payload compensates for that one transition.
-  A clean PC connection, or a pad with another USB vendor id (for example the GameSir
-  T4's own Xbox mode), keeps the normal layout.
-- **Known not to work yet:** the DualSense (on every firmware tried so far the USB read aborts
-  straight after the claim; see [Compatibility](#compatibility)), the Xbox 360 *wireless*
-  receiver, and PS3 pads. Wheels, keyboards and mice are not supported, and the virtual pad is
-  input-only: no rumble, gyro or haptics.
-- A DS4 (or equivalent) to boot the console and start GoldHEN; it is optional afterwards.
-- A way to copy one file over FTP (e.g. FileZilla).
-
----
+- A PS4 running GoldHEN. The primary validation target is **PS4 11.00**. Logs from 9.00 and 13.52 cover specific controllers and builds.
+- A USB data cable or receiver that exposes the controller to the console.
+- A controller already accepted by the PS4 for setup and testing.
 
 ## Compatibility
 
-Only the rows marked **confirmed** have been observed driving the PS4. Everything else is
-either partial, unsupported, or waiting for the indicated hardware run. PC decoder tests are
-not promoted to console confirmation.
+**Confirmed historical combination:** Manba One V2, Xbox 360/XInput mode over its 2.4 GHz USB receiver, PS4 11.00. Tester logs also show input from specific GameSir T4 and Nova Lite combinations. The [compatibility matrix](docs/COMPATIBILITY.md) lists the evidence, firmware, mode and limitations for each device.
 
-The full per-result table - firmware, GoldHEN, controller mode, connection and evidence - is
-in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md). Summary:
-
-- **Confirmed working:** Manba One V2, Xbox 360 mode, 2.4 GHz receiver, PS4 11.00,
-  GoldHEN v2.4b18.10+ (exact build not logged).
-- **Partially working:** Manba One V2, Switch Pro mode, same console; pad created and fed but
-  physical face-button labels are still unconfirmed.
-- **Unsupported:** DualSense/Edge output features (adaptive triggers, haptics, LEDs, mic,
-  battery, touchpad coordinates); DS4-mode pads are left to the console's native driver.
-- **Untested:** DualSense and Edge basic input, Xbox One/Series GIP, 8BitDo, GameSir T4/
-  "GameSir 2", Generic HID/Logitech F310, Machenike G1 and firmware 13.52.
-
-Two tool limitations, not controller support claims: Linux `hidraw` does not expose Xbox
-XInput/GIP input, so use the payload log there; and `--play` cannot replay a Generic HID
-capture because the capture does not carry the report descriptor needed to rebuild its map.
-
----
+Wired DualSense input remains experimental. The official Xbox 360 USB wireless receiver also needs physical testing. DS4-mode devices use the console's native driver. Game output to captured controllers, unsupported Bluetooth pairing, keyboard/mouse translation and wheel-specific input are outside current verified support.
 
 ## Install
 
-1. Grab `AnyController.elf` from a Release (or build it — see [Building](#building)).
-2. Copy it to `/data/payloads/` on the console.
-3. GoldHEN → Utilities → **Payloader LaunchPad** → run it, then press a button on your
-   controller to answer the console's "Who's using this controller?" prompt.
-4. Optional: add it to AutoRun so it starts on boot — see
-   [`docs/DEPLOY-PS4-PAYLOAD.md`](docs/DEPLOY-PS4-PAYLOAD.md).
+Use a package or executable from the [Releases page](https://github.com/ElZeeky/PS4-AnyController/releases) and follow that release's installation notes. The [payload guide](docs/DEPLOY-PS4-PAYLOAD.md) covers the standalone payload. The [Companion guide](docs/APP.md) describes the native app and development status.
 
-`./build.sh package` assembles a ready-to-drag **`release/`** folder (payload + `INSTALL.txt` +
-Windows and Linux inspectors).
-Full walkthrough: [`docs/DEPLOY-PS4-PAYLOAD.md`](docs/DEPLOY-PS4-PAYLOAD.md).
+On builds that offer the L3+R3 touchpad shortcut, it is opt-in. Leave it disabled when the game uses simultaneous stick clicks for gameplay.
 
-### Good to know
+## Report a compatibility issue
 
-- **Touchpad click** — the DualSense's own click passes straight through; on a controller
-  without one, the virtual DS4's click is fired by an **L3+R3 chord** (program a back button
-  to an `L3+R3` macro). The Xbox Series **Share** button also works (as the DS4 Share).
-- **Stopping it** — the payload has no in-console stop; **reboot** to stop it for good.
-  Turning the controller off removes the virtual pad but leaves the payload running.
+Use the [GitHub issue form](https://github.com/ElZeeky/PS4-AnyController/issues/new/choose). Include firmware, GoldHEN and build versions, controller model and mode, cable or receiver, and whether it works in a game after reconnecting. If Companion is available, attach a reviewed `.xcpdiag` from **Support**. See the [diagnostic guide](docs/COMPANION-DIAGNOSTICS.md).
+
 
 ### DualSense and DualSense Edge
 
@@ -121,8 +62,7 @@ through as a held button.
 Not supported: adaptive-trigger effects, haptics, lightbar/player LEDs, mic mute,
 battery state and touchpad coordinates. The virtual pad API used here is input-only
 (`OPEN-13`), so there is no path for game output to reach the physical controller.
-DualSense basic input still needs one real 9.60/console validation run; the exact
-capture sweep is in `PROGRESS.md` section 5l.
+Wired basic input still needs an end-to-end console test. See the [DualSense evidence](docs/COMPATIBILITY.md#dualsense-wired-usb-and-descriptor-fixes).
 
 ### Third-party controllers
 
@@ -139,22 +79,10 @@ identified. If a pad exposes a vendor-specific HID report instead, send an
 
 ## How it works
 
-GoldHEN payloads run inside an existing system process, where Sony's own virtual-device API
-(`scePadVirtualDevice*`, the one Remote Play uses) is available. The payload reads your
-controller's reports over `sceUsbd` and feeds them into a **virtual DualShock 4**, so the
-system treats it exactly like a DS4 plugged in over USB.
+The payload reads USB input reports, decodes their controller format and feeds normalized input to a virtual DualShock 4. Companion manages settings and support reports. The PC Inspector exercises the same decoders.
 
-The current build first raises the payload's credentials and calls
-`scePadVirtualDeviceAddDevice` directly; AnyPad PS4 showed this works on 13.52 without a
-callsite patch, and this payload has now created and fed a pad the same way on 11.00. If
-the direct path does not produce a klog event on 11.00, the payload falls back to the
-guarded in-memory `libScePad` patch that was confirmed there. The device is created
-**unassigned**, so the choice of user stays on the console.
+See [PROGRESS.md](PROGRESS.md) for the engineering history and [ISSUES.md](ISSUES.md) for outstanding verification.
 
-The build products use the `xcp_` prefix. The full engineering log — what is verified versus
-assumed, and what is still open — is in [PROGRESS.md](PROGRESS.md).
-
----
 
 ## Building
 
@@ -163,7 +91,7 @@ Everything goes through `build.sh`. It finds a portable Zig automatically and fa
 
 ```bash
 scripts/fetch_vendor.sh      # clone the reference repos at pinned revisions
-./build.sh test              # run the 98 unit tests
+./build.sh test              # run the 118 unit tests
 ./build.sh cli               # build the PC inspector for this machine (host/)
 ./build.sh cli-linux         # cross-compile the static Linux inspector
 ./build.sh payload           # cross-compile the payload -> build/ps4/AnyController.elf
@@ -203,6 +131,7 @@ move both sticks while it runs. That file is what to send when reporting a new p
 ./build/AnyController-Inspector --selftest     # synthetic reports through the whole pipeline
 ./build/AnyController-Inspector --mock         # the player-1 policy decisions, no hardware
 ./build/AnyController-Inspector --play FILE    # decode a capture or a payload log
+./build/AnyController-Inspector --play FILE --descriptor FILE.bin
 ./build/AnyController-Inspector --live 20      # Windows only: read the real pad, print coverage
 ```
 
@@ -212,9 +141,8 @@ On Linux, use `build/AnyController-Inspector-linux-x86_64`, or the packaged
 Xbox 360/One/Series in XInput/GIP mode usually do not expose `/dev/hidraw`, so use the payload
 log `/data/AnyController.log` with `--play` for those. A Switch Pro / `057E:2009` capture is
 decoded from its full 64-byte `0x30` report; `samples/switch-pro-reports.txt` is a known-good
-playback fixture. A Generic HID/D-Input capture cannot be replayed by `--play`, because the
-capture does not carry the report descriptor needed to rebuild its field map; the tool says
-so explicitly instead of guessing. If a capture contains no input reports, it is removed and
+playback fixture. For Generic HID/D-Input, use `--descriptor` with the matching
+binary report descriptor to rebuild the field map. If a capture contains no input reports, it is removed and
 the tool reports whether the interface was readable but silent (including the XInput/GIP and
 Linux `hidraw` cases).
 
@@ -246,6 +174,7 @@ issue; see [`packaging/DUMPER.txt`](packaging/DUMPER.txt).
 | `packaging/` | `INSTALL.txt`, `DUMPER.txt`, `INSPECTOR.txt`, and the Linux inspector helpers used to assemble `release/` |
 | `tests/` | 98 tests, 592 checks, no test-framework dependency |
 | `samples/` | hex report dumps for `--play` |
+| `app/` | the native PS4 companion application: C, own renderer, packaged as `.pkg` |
 | `docs/` | deployment guides and `docs/logs/` (real console run logs) |
 
 ---

@@ -32,6 +32,12 @@ void xcp_config_default(xcp_config *cfg)
     cfg->swap_ab           = 0;
     cfg->swap_xy           = 0;
     cfg->manba_post_switch_layout = 0;
+    cfg->touchpad_chord = 0;
+    cfg->swap_shoulders = 0;
+    cfg->swap_triggers = 0;
+    for (unsigned i = 0; i < XCP_REMAP_COUNT; ++i) cfg->button_map[i] = XCP_REMAP_DEFAULT;
+    memset(cfg->hid_button_map, 0, sizeof(cfg->hid_button_map));
+    memset(cfg->hid_axis_map, 0, sizeof(cfg->hid_axis_map));
 }
 
 void xcp_config_default_switch(xcp_config *cfg)
@@ -195,6 +201,8 @@ int xcp_report_looks_valid(xcp_controller_type type, const uint8_t *buf, size_t 
     case XCP_CTRL_XBOX360:
         return len >= XCP_XBOX360_REPORT_SIZE &&
                buf[0] == 0x00 && buf[1] == XCP_XBOX360_REPORT_SIZE;
+    case XCP_CTRL_XBOX360_WIRELESS:
+        return xcp_xbox360_wireless_frame(buf,len) == 1;
     case XCP_CTRL_XBOXONE:
     case XCP_CTRL_XBOX_SERIES:
         return len >= XCP_XBOXONE_REPORT_SIZE &&
@@ -280,7 +288,7 @@ static void decode_xbox360(const xcp_xbox360_report *r, const xcp_config *cfg,
      * pressing both sticks does the same. L3 and R3 themselves still pass
      * through, so nothing loses its normal function.
      */
-    if ((buttons & XCP_360_L3) && (buttons & XCP_360_R3)) {
+    if (cfg->touchpad_chord && (buttons & XCP_360_L3) && (buttons & XCP_360_R3)) {
         mask |= XCP_BTN_TOUCHPAD;
     }
 
@@ -344,7 +352,7 @@ static void decode_xboxone(const xcp_xboxone_report *r, const xcp_config *cfg,
     mask |= xcp_dpad_mask_from_bits(r->buttons_high & 0x0Fu);
 
     /* Touchpad click shares the L3+R3 chord (see decode_xbox360). */
-    if ((r->buttons_high & XCP_ONE_L3) && (r->buttons_high & XCP_ONE_R3)) {
+    if (cfg->touchpad_chord && (r->buttons_high & XCP_ONE_L3) && (r->buttons_high & XCP_ONE_R3)) {
         mask |= XCP_BTN_TOUCHPAD;
     }
 
@@ -571,6 +579,10 @@ int xcp_decode(xcp_controller_type type,
 
     memset(out, 0, sizeof(*out));
 
+    if (type == XCP_CTRL_XBOX360_WIRELESS) {
+        buf += XCP_XBOX360_WIRELESS_PREFIX;
+        type = XCP_CTRL_XBOX360;
+    }
     switch (type) {
     case XCP_CTRL_XBOX360: {
         xcp_xbox360_report r;

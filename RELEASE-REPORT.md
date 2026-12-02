@@ -1,5 +1,7 @@
 # P5 release report
 
+Historical beta.2 report. See the [next beta notes](docs/NEXT-BETA.md) for the current preparation status.
+
 Date: **2026-10-30**  
 Payload version string: **1.2.0-beta.2** (set `XCP_PAYLOAD_VERSION` in `ps4/payload/main.c`
 to this value before building; the source still says `1.2.0-dev`)  

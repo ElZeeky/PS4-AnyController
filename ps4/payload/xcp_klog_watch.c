@@ -62,6 +62,7 @@ int xcp_klog_watch_open(xcp_klog_watch *w)
     if (!w) return -1;
 
     memset(w, 0, sizeof(*w));
+    w->fd2 = -1;
     w->fd = xcp_klog_tcp_open();
     if (w->fd >= 0) {
         w->is_socket = 1;
@@ -90,8 +91,13 @@ void xcp_klog_watch_close(xcp_klog_watch *w)
         else              sceKernelClose(w->fd);
         w->fd = -1;
     }
+    if (w->fd2 >= 0) {
+        sceKernelClose(w->fd2);
+        w->fd2 = -1;
+    }
     w->is_socket = 0;
     w->used = 0;
+    w->used2 = 0;
 }
 
 /*
@@ -134,32 +140,53 @@ static int64_t xcp_klog_read(xcp_klog_watch *w, char *buf, size_t size)
     return (int64_t)sceKernelRead(w->fd, buf, size);
 }
 
-static uint64_t xcp_klog_pump(xcp_klog_watch *w)
+/* Cut one chunk into lines (each source keeps its own partial line) and match
+ * the complete ones. */
+static uint64_t xcp_klog_feed(xcp_klog_watch *w, const char *buf, size_t got,
+                              char *line, unsigned *used)
 {
-    char    buf[512];
-    int64_t got;
-    size_t  i;
+    size_t   i;
     uint64_t found = 0;
 
-    got = xcp_klog_read(w, buf, sizeof(buf));
-    if (got <= 0 || (uint64_t)got > sizeof(buf)) return 0;
-
-    for (i = 0; i < (size_t)got; i++) {
+    for (i = 0; i < got; i++) {
         char c = buf[i];
 
         if (c == '\n' || c == '\r') {
-            if (w->used) {
-                w->line[w->used] = '\0';
-                if (!found) found = xcp_klog_line(w, w->line);
-                w->used = 0;
+            if (*used) {
+                line[*used] = '\0';
+                if (!found) found = xcp_klog_line(w, line);
+                *used = 0;
             }
             continue;
         }
-        if (w->used + 1 < sizeof(w->line)) {
-            w->line[w->used++] = c;
+        if (*used + 1 < XCP_KLOG_LINE_MAX) {
+            line[(*used)++] = c;
         }
         /* A line longer than the buffer is truncated and its remainder will be
          * treated as a new line, which simply will not match anything. */
+    }
+    return found;
+}
+
+static uint64_t xcp_klog_pump(xcp_klog_watch *w)
+{
+    char     buf[512];
+    int64_t  got;
+    uint64_t found = 0;
+
+    got = xcp_klog_read(w, buf, sizeof(buf));
+    if (got > 0 && (uint64_t)got <= sizeof(buf)) {
+        found = xcp_klog_feed(w, buf, (size_t)got, w->line, &w->used);
+    }
+
+    if (w->fd2 >= 0) {
+        uint64_t f2;
+
+        got = (int64_t)sceKernelRead(w->fd2, buf, sizeof(buf));
+        if (got > 0 && (uint64_t)got <= sizeof(buf)) {
+            f2 = xcp_klog_feed(w, buf, (size_t)got, w->line2, &w->used2);
+            if (!found) found = f2;
+        }
     }
     return found;
 }
@@ -173,7 +200,13 @@ void xcp_klog_watch_drain(xcp_klog_watch *w)
         int64_t got = xcp_klog_read(w, buf, sizeof(buf));
         if (got <= 0 || (uint64_t)got > sizeof(buf)) break;
     }
+    while (w->fd2 >= 0) {
+        char    buf[512];
+        int64_t got = (int64_t)sceKernelRead(w->fd2, buf, sizeof(buf));
+        if (got <= 0 || (uint64_t)got > sizeof(buf)) break;
+    }
     w->used       = 0;
+    w->used2      = 0;
     w->saw_marker = 1;
 }
 
@@ -222,6 +255,28 @@ int xcp_klog_watch_probe(xcp_klog_watch *w, int timeout_ms)
         (void)xcp_klog_pump(w);
         if (w->saw_marker) return 1;
         sceKernelUsleep(XCP_KLOG_POLL_US);
+    }
+
+    /*
+     * The TCP server accepted us but relayed nothing: it hands its lines to one
+     * reader, and another payload can already hold the log. Read /dev/klog too,
+     * for this identification, and try the marker once more.
+     */
+    if (w->is_socket && w->fd2 < 0) {
+        w->fd2 = sceKernelOpen(XCP_KLOG_DEVICE, O_RDONLY | O_NONBLOCK, 0);
+        if (w->fd2 >= 0) {
+            printf(XCP_TAG "klog: the TCP server relayed nothing; reading "
+                           XCP_KLOG_DEVICE " too\n");
+            w->saw_marker = 0;
+            xcp_klog_watch_mark(XCP_TAG "marker probe 2");
+            start = sceKernelGetProcessTime();
+            while ((sceKernelGetProcessTime() - start) / 1000u <
+                   (uint64_t)timeout_ms) {
+                (void)xcp_klog_pump(w);
+                if (w->saw_marker) return 1;
+                sceKernelUsleep(XCP_KLOG_POLL_US);
+            }
+        }
     }
 
     /* Not proven. Carry on exactly as before so a setup that works but does not

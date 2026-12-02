@@ -1,0 +1,15 @@
+XCPDIAG 1
+SECTION summary.txt 95 a9630965543f82f8f0aca4149ae9a3dc7f4031c43acd40c64cc03d8ff0d30786
+Synthetic support example
+Case: enumeration-failure
+Observation: No USB data device enumerated
+SECTION companion.jsonl 85 c34f7afc525718b921d0d20445c597fe5f4a11e134f79ba98cd19329be0d116f
+{"schema":1,"session":1,"seq":1,"mono_us":1200,"event":"diagnostics.open","value":0}
+SECTION payload.txt 74 0e40343f4d1edb612256bdbf00df29a041de404fa1108f437e9faf99fb64f898
+Source: synthetic payload status
+ids=none
+connection_reports=0
+pad=absent
+SECTION transport.txt 14 ccbe510986d83fe13445132a6f66052443f81aee25f31675ad212007fec52254
+USB bus empty
+END

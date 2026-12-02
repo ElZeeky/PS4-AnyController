@@ -1184,3 +1184,83 @@ here; a volunteer is needed for hardware testing.
 Privacy/legal: do not publish firmware logs or `.bin` dumps. Controller captures may
 contain a `# path:` line; delete it before sharing. `.bin` dumps contain Sony code and are
 only for firmware porting, never for controller compatibility.
+
+## 12. Runtime configuration + the native companion app (2026-11-21)
+
+**1. The payload has a configuration file.** `/data/AnyController.ini`, written with
+the documented defaults on first run, re-read every 2 s.
+
+- `core/src/settings.c` (+ `tests/test_settings.c`): parse, serialize, validate,
+  FNV-1a revision. `auto` on the two Y inversions means "whatever this family
+  needs", so a DualSense is never given the Xbox inversion.
+- `ps4/payload/xcp_runtime.c`: read/create/live-reload, and a status heartbeat to
+  `/data/AnyController.status` every 2 s.
+- `ps4/payload/main.c`: loads the config before anything depends on it, overlays it
+  on the per-family defaults, polls every 2 s, writes the heartbeat.
+
+**2. The companion is a native PS4 application** (`app/`), not a PC tool. The first
+attempt was a Python HTTP server with a browser UI; that was the wrong product and
+has been removed.
+
+- C, own software renderer (`gfx.c`) and focus model (`ui.c`); no GL, no web view,
+  no asset loader, no background service.
+- Screens: Home, Controllers (live input tester from the console's own pad read),
+  Settings, Payload, Updates, Diagnostics, About.
+- Payload install: bundled copy → temp file → read-back compare → rename → read-back
+  SHA-256 → manifest. Backup kept, restored automatically on failure.
+- AutoRun: edits only the AnyController line of `/data/GoldHEN/payloads.ini`, keeps
+  a `.bak`, reads the file back.
+- Settings: writes, reads back, and only reports "in effect" when the payload's
+  reported revision matches the bytes on disk.
+- Updates: official GitHub release feed, semver with prereleases, ELF check, same
+  verified swap. No check runs at startup.
+- Packaging: `app/build_app.sh` → ELF → `eboot.bin` → param.sfo (own writer) →
+  icon0/pic0 (generated) → `.pkg` → `pkg_validate`.
+- `app/tools/preview.c` renders every screen on the PC from a fixture, which is how
+  `docs/screenshots/app-*.png` were produced.
+
+**Verification**
+
+- `./build.sh test`: **118 tests / 711 checks / 0 failed**.
+- `./app/build_app.sh`: 12 objects compile clean for the PS4 target; links to a
+  685 KiB ELF; `eboot.bin` 370 KiB; **`release/AnyController-Companion.pkg` 6.6 MB,
+  `pkg_validate` reports every digest and signature OK**.
+- All seven screens rendered and inspected (layout, overflow, live values).
+
+**Still needs a console** (not claimed): installing and launching the package on
+hardware, `sceVideoOut`/`scePad` behaviour under GoldHEN, the TLS handshake with the
+release feed, and the payload's heartbeat being visible to the app.
+
+## Companion rebuild status
+
+The rebuild now includes digital button remapping, a guided connection check and disconnect counts in the tester export. The current connection count is separate from the payload's lifetime report counter. See [PLAN.md](PLAN.md), [TASKS.md](TASKS.md) and [ISSUES.md](ISSUES.md) for the current state.
+
+The host C suite passed 119 tests and 722 checks using the available LLVM compiler with a Windows CRT fallback. PkgTool validated the integrated development package. Its SHA-256 is `3AD527A47C4981E761E15D2DD6952C9E1D1B633C48F65BC26F3F59E51B3BDA71`. The six example reports passed section length and SHA-256 checks. The PS4 run is pending.
+
+The next build adds Generic HID usage editing, held usage sampling, native menu controller output tests, login slot snapshots and signed USB updates. The host suite passed 120 tests and 735 checks. The Ed25519 verifier independently passed six cases, including altered payload, altered release sequence, truncation and wrong key. PkgTool validated the corresponding development package, SHA-256 `5C52E740CB3AE50366E773FB3CAE79E5A78CE0E4CD6889A9118FA19B4F641EB9`. The release signing key is not provisioned in this build.
+
+Companion can now fetch the signed release from GitHub on a background thread and offer it for review after its TLS, signature and release-sequence checks. The portable update suite passed six signature cases and fourteen redirect cases. The existing host suite still reports 120 tests and 735 checks. PkgTool validated the development package with SHA-256 `9561B1A2FFFD16925008C90D378081D948CFB3A42AC97A900683A53D8163FBC8`. This build has no release public key. The signed release asset and a hardware check of certificate trust are still required.
+
+The native controller output test can now select the menu pad or a logged-in user's pad, display that controller's live buttons and send test vibration and light commands. It releases temporary handles and resets test outputs when changing targets or leaving the screen. PkgTool validated the rebuilt development package with SHA-256 `765FA61133A938C0C47DD421ACA26D346BB2CA2F61A1DEEFFD5A6454DFCDE215`. The host suite passed 120 tests. Target selection still needs hardware verification.
+
+USB compatibility audit: corrected gamepad collection selection on composite HID interfaces, preserved the structured vendor application fallback, fixed signed HID maximum values, and tightened control-pipe DualSense input framing. The host suite passed 124 tests and 754 checks. The payload rebuilt and PkgTool validated the Companion package. The DualSense endpoint failure and the Logitech event stream still need a console run.
+
+Community follow-up: verified the 8BitDo Adapter 1 report against the old Switch Pro button order, researched the available controller modes and added experimental support for the official Xbox 360 wireless USB receiver. Generic HID profiles can now choose sources for each stick axis and analog trigger. The host suite passed 125 tests and 768 checks; the PS4 package was rebuilt and validated with SHA-256 `64713072005913495F66BE727AD0E8A624BEA966C042FD91F0499686CC03FB96`. The receiver and the G807 mapping still need console runs.
+
+UI baseline: repaired the simulator scripts to build from the repository root using the sources under `sim/app/host`. Fixed scripted release frames so repeated presses produce distinct input edges. The first LLVM headless run generated 12 baseline captures and exited cleanly.
+
+The native Companion now follows the twelve Figma reference views in the [UI plan](sim/UI-PLAN.md). The renderer uses the original Figma face-button glyphs. The packaged home icon and background were regenerated from `logotipo.png`. The tester uses a long Circle press to go back and a long Square press to reset ranges so short presses remain available for digital input testing.
+
+LLVM built the host simulator and generated 17 captures at 1280×720. The scripted flow navigated diagnostics, reset and exited the tester, saved a support report, opened remapping, canceled restoration and returned through the exit dialog. The report reader verified all five sections. The existing host suite reported 125 tests and 768 checks, with six signature and fourteen redirect cases passing in the update test binary.
+
+PkgTool validated the development package with SHA-256 `EBEFD9769308989DA7E3F5F48F630973083C4C68567FFB59B196A5802D1140E7`. Stock Zig still fails while renaming an object in its Windows cache in this sandbox. Hardware validation on PS4 11.00 remains open, including the physical shell return and controller behavior.
+
+Wired DualSense follow-up: the PS4 USB backend requests and validates exactly one 64-byte USB input report on interrupt IN. It can probe the HID control pipe once per open when interrupt IN returns invalid data, fails, or times out before a first report. The initial valid control reply is delivered immediately. Companion distinguishes calibration, interrupt input, control input and rejected frames when building the USB event list.
+
+Clang compiled both changed PS4-target translation units. A fresh host build passed 125 tests and 768 checks. A local harness with simulated USB transfers passed five scenarios covering complete interrupt input, control fallback and first sample, short reports and calibration rejection, initial timeout, and an out-of-range byte count. These checks cover code behavior. The wired hardware cases remain open in [ISSUES.md](ISSUES.md), and the previous PKG predates the USB changes.
+
+Support QA: reports capture allowlisted status fields from one read, include status age, and preserve USB evidence counters even when repeated failures fill the recent-event list. The report reader verifies integrity before printing a diagnostic summary. The headless export regression passed against six legacy reports and fresh and stale simulated sessions, including privacy filtering, an error flood and corruption rejection. The console validation and a distributable package with these changes remain pending.
+
+Community compatibility follow-up: fixed four-position HID hats and added discrete D-pad usages with split-report state preservation. Inspector can replay Generic HID captures with a matching binary descriptor. Protocol auto-detection requires a full wired report before guessing DualSense. The host suite passed 127 tests and 793 checks, and the Inspector replay regression passed. The Nova Lite Switch capture decoded 2,000 reports. The Ultimate 2C and Nova Lite log hashes match, and the Machenike Windows capture and Nova Lite `3537:1041` data remain unconfirmed for PS4. The per-model run list is in [the community report](docs/ANALISIS-QUEJAS-COMUNIDAD.md).
+
+GitHub preparation: refreshed the public README, Companion guide, installation and compatibility notes. Added the controller issue form and [draft beta.3 notes](docs/NEXT-BETA.md). Source selection excludes private diagnostics, keys and generated packages. The simulator can start with a synthetic 64-byte header instead of a locally supplied binary. The support-export regression passed with the synthetic bundle and verified its integrity. Inspector replay and all 127 host tests passed. No tag or release was published. The integrated package and physical PS4 11.00 verification remain pending.

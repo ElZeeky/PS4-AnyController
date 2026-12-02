@@ -1,0 +1,15 @@
+XCPDIAG 1
+SECTION summary.txt 141 549acb22328fbd7f437ce2d37985c9af73231a4586daba73522932eda9afbc3a
+Synthetic support example
+Case: assignment-failure
+Observation: Tester observed input but the game did not accept it for the selected player
+SECTION companion.jsonl 85 c34f7afc525718b921d0d20445c597fe5f4a11e134f79ba98cd19329be0d116f
+{"schema":1,"session":1,"seq":1,"mono_us":1200,"event":"diagnostics.open","value":0}
+SECTION payload.txt 79 bbc651f8ed6efedcbc37eddb195e160c8e8f050d24388d539869c036b0142ac5
+Source: synthetic payload status
+ids=045E:028E
+connection_reports=16
+pad=ready
+SECTION transport.txt 21 408c1d11f7e811bd106f307366c1ad9dbdecc68e0c7b3c3f17207989669a501e
+USB interface opened
+END

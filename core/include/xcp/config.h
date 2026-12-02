@@ -11,6 +11,12 @@
 
 #define XCP_DEFAULT_STICK_DEADZONE      15u  /* out of 127, ~12% */
 #define XCP_DEFAULT_TRIGGER_THRESHOLD   30u  /* out of 255 */
+#define XCP_REMAP_COUNT 15u
+#define XCP_REMAP_DEFAULT 0u
+#define XCP_REMAP_DISABLED (XCP_REMAP_COUNT + 1u)
+#define XCP_RAW_HID_BUTTONS 24u
+#define XCP_HID_AXIS_OUTPUTS 6u
+#define XCP_HID_AXIS_OFF 9u
 
 typedef struct xcp_config {
     uint8_t stick_deadzone;      /* 0 disables deadzone handling */
@@ -19,6 +25,12 @@ typedef struct xcp_config {
     uint8_t invert_right_y;
     uint8_t swap_ab;             /* Japanese/Nintendo style A<->B */
     uint8_t swap_xy;
+    uint8_t touchpad_chord;     /* optional L3+R3 shortcut for Xbox reports */
+    uint8_t swap_shoulders;
+    uint8_t swap_triggers;
+    uint8_t button_map[XCP_REMAP_COUNT];
+    uint8_t hid_button_map[XCP_RAW_HID_BUTTONS];
+    uint8_t hid_axis_map[XCP_HID_AXIS_OUTPUTS];
     /*
      * Manba One quirk: after PC -> Switch -> PC the pad keeps reporting an
      * Xbox 360 packet whose face bits are rotated (A->B, B->Y, Y->A). A power

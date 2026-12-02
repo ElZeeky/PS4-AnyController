@@ -3,7 +3,7 @@
  *
  * This is a small HID report-descriptor parser, not a table of clone ids.
  * It understands the standard input items: buttons (Usage Page 0x09),
- * Generic Desktop axes X/Y/Z/Rx/Ry/Rz and the hat switch (0x39). The mapping
+ * Generic Desktop axes X/Y/Z/Rx/Ry/Rz, hats and discrete D-pad directions. The mapping
  * from those fields to DualShock controls is intentionally conventional; a
  * per-device override can change button bits after parsing.
  *
@@ -58,6 +58,8 @@ static void put_field(xcp_hid_map *m, uint32_t usage, uint16_t page,
         slot = &m->axis[u - 0x30u];
     } else if (pg == 0x01u && u == 0x39u) {
         slot = &m->hat;
+    } else if (pg == 0x01u && u >= 0x90u && u <= 0x93u) {
+        slot = &m->dpad[u - 0x90u];
     } else if (pg == 0x02u && u == 0xC5u) {
         slot = &m->trigger[0];
     } else if (pg == 0x02u && u == 0xC4u) {
@@ -79,6 +81,7 @@ int xcp_hid_parse_descriptor(const uint8_t *d, size_t n,
     size_t i = 0;
     int depth = 0;
     int collection_depth = 0;
+    int application_depth = 0, gamepad_depth = 0, vendor_application = 0;
     int nusages = 0;
     int has_range = 0;
     int application_gamepad = 0;
@@ -123,14 +126,13 @@ int xcp_hid_parse_descriptor(const uint8_t *d, size_t n,
             case 0u: gl.page = (uint16_t)val; break;
             case 1u: gl.lmin = val; break;
             case 2u:
-                gl.lmax = gl.lmin >= 0
-                    ? (int32_t)item_value(v, item_size, 0)
-                    : val;
+                gl.lmax = item_value(v, item_size, gl.lmin < 0);
                 break;
             /* Tags 3/4 are Physical Minimum/Maximum. They describe units, not
              * the value range, and must not overwrite the Logical range. */
             case 7u: gl.size = (uint32_t)val; break;
             case 8u:
+                if (val <= 0 || val > 255) return 0;
                 gl.rid = (uint8_t)val;
                 out->has_report_ids = 1;
                 break;
@@ -160,15 +162,30 @@ int xcp_hid_parse_descriptor(const uint8_t *d, size_t n,
         } else if (type == 0u) { /* main */
             if (tag == 0xAu) { /* collection */
                 collection_depth++;
-                if (val == 1 && gl.page == 0x01u && nusages > 0) {
-                    uint32_t u = usages[0] & 0xFFFFu;
-                    if (u == 0x04u || u == 0x05u || u == 0x08u) {
+                if (val == 1 && application_depth == 0) {
+                    application_depth = collection_depth;
+                    uint32_t usage = nusages ? usages[0] : 0;
+                    uint32_t page = usage >> 16 ? usage >> 16 : gl.page;
+                    uint32_t u = usage & 0xFFFFu;
+                    vendor_application = page >= 0xFF00u;
+                    if (page == 1u && (u == 4u || u == 5u || u == 8u)) {
+                        if (!application_gamepad) {
+                            uint8_t had_ids = out->has_report_ids;
+                            memset(out, 0, sizeof(*out));
+                            out->has_report_ids = had_ids;
+                        }
                         application_gamepad = 1;
+                        gamepad_depth = collection_depth;
                     }
                 }
             }
             if (tag == 0xCu) { /* end collection */
                 if (collection_depth <= 0) return 0;
+                if (gamepad_depth == collection_depth) gamepad_depth = 0;
+                if (application_depth == collection_depth) {
+                    application_depth = 0;
+                    vendor_application = 0;
+                }
                 collection_depth--;
             }
             if (tag == 8u) { /* input */
@@ -181,14 +198,19 @@ int xcp_hid_parse_descriptor(const uint8_t *d, size_t n,
                 bits = gl.count * gl.size;
                 if (*off + bits > XCP_HID_MAX_BITS) return 0;
 
-                if ((val & 1) == 0) { /* data, not constant padding */
+                /* Only map absolute variable controls. Other collections still
+                 * consume bits, including when they share this report ID. */
+                if ((val & 7) == 2 &&
+                    (gamepad_depth || (!application_gamepad &&
+                                       (!application_depth || vendor_application)))) {
                     for (k = 0; k < gl.count; k++) {
                         uint32_t u;
                         if (nusages > 0) {
                             u = usages[k < (uint32_t)nusages
                                        ? k : (uint32_t)nusages - 1u];
                         } else if (has_range) {
-                            u = umin + k > umax ? umax : umin + k;
+                            if (umax < umin) break;
+                            u = k > umax - umin ? umax : umin + k;
                         } else {
                             break;
                         }
@@ -204,16 +226,31 @@ int xcp_hid_parse_descriptor(const uint8_t *d, size_t n,
         }
     }
 
-    if (collection_depth != 0) return 0;
+    if (collection_depth != 0 || depth != 0 || (out->has_report_ids && offset[0])) return 0;
 
     has_hat = out->hat.present != 0;
+    int has_dpad = 0;
+    for (unsigned j = 0; j < XCP_HID_DPAD_DIRECTIONS; ++j)
+        has_dpad += out->dpad[j].present != 0;
     has_axes = out->axis[XCP_HID_AXIS_X].present &&
                out->axis[XCP_HID_AXIS_Y].present;
-    has_buttons = out->button_count >= 4;
+    for (unsigned b = 0; b < out->button_count; ++b) has_buttons += out->button[b].present != 0;
+    has_buttons = has_buttons >= 4;
     if (!application_gamepad && !(has_hat && has_axes && has_buttons)) {
         return 0;
     }
-    if (!has_axes && !has_hat && !has_buttons) return 0;
+    if (!has_axes && !has_hat && !has_buttons && !has_dpad) return 0;
+
+    {
+        unsigned r;
+        unsigned maxbits = 0;
+
+        for (r = 0; r < 256u; r++) {
+            if (offset[r] > maxbits) maxbits = offset[r];
+        }
+        out->report_len = (uint16_t)((maxbits + 7u) / 8u +
+                                     (out->has_report_ids ? 1u : 0u));
+    }
 
     xcp_hid_apply_defaults(out);
     return 1;
@@ -284,6 +321,17 @@ static int field_for_report(const xcp_hid_field *f, uint8_t rid)
     return f != NULL && f->present && f->report_id == rid;
 }
 
+static const xcp_hid_field *axis_source(const xcp_hid_map *map, unsigned output,
+                                        const xcp_hid_field *automatic)
+{
+    unsigned source = map->axis_map[output];
+    if (!source) return automatic;
+    const xcp_hid_field *field = NULL;
+    if (source <= XCP_HID_AXES) field = &map->axis[source - 1];
+    else if (source <= XCP_HID_AXES + 2) field = &map->trigger[source - XCP_HID_AXES - 1];
+    return field && field->present ? field : NULL;
+}
+
 /*
  * A HID input report has a fixed length for each report id. If the transfer is
  * shorter than the described controls, the missing bytes must not be decoded as
@@ -307,6 +355,9 @@ static int report_fits(const xcp_hid_map *map, uint8_t rid, size_t len)
         if (!field_fits(&map->axis[i], rid, len)) return 0;
     }
     if (!field_fits(&map->hat, rid, len)) return 0;
+    for (i = 0; i < XCP_HID_DPAD_DIRECTIONS; ++i) {
+        if (!field_fits(&map->dpad[i], rid, len)) return 0;
+    }
     for (i = 0; i < 2; i++) {
         if (!field_fits(&map->trigger[i], rid, len)) return 0;
     }
@@ -316,8 +367,8 @@ static int report_fits(const xcp_hid_map *map, uint8_t rid, size_t len)
     return 1;
 }
 
-int xcp_hid_decode(const xcp_hid_map *map, const uint8_t *buf, size_t len,
-                   xcp_pad_state *out)
+int xcp_hid_decode_tracked(const xcp_hid_map *map, const uint8_t *buf, size_t len,
+                          xcp_pad_state *out, xcp_hid_button_state *buttons)
 {
     static const uint32_t dirs[8] = {
         XCP_BTN_UP, XCP_BTN_UP | XCP_BTN_RIGHT, XCP_BTN_RIGHT,
@@ -325,9 +376,12 @@ int xcp_hid_decode(const xcp_hid_map *map, const uint8_t *buf, size_t len,
         XCP_BTN_DOWN | XCP_BTN_LEFT, XCP_BTN_LEFT,
         XCP_BTN_UP | XCP_BTN_LEFT,
     };
+    static const uint32_t dpad_bits[XCP_HID_DPAD_DIRECTIONS] = {
+        XCP_BTN_UP, XCP_BTN_DOWN, XCP_BTN_RIGHT, XCP_BTN_LEFT,
+    };
     const uint8_t *d = buf;
     uint8_t rid = 0;
-    uint32_t pressed = 0, mask = 0;
+    uint32_t pressed = 0, mask = 0, raw = 0, raw_mask = 0;
     int used = 0;
     int analog_l2 = 0, analog_r2 = 0;
     unsigned i;
@@ -374,6 +428,12 @@ int xcp_hid_decode(const xcp_hid_map *map, const uint8_t *buf, size_t len,
         /* Brake/Accelerator, when declared, are the real triggers. */
         if (map->trigger[0].present) l2 = &map->trigger[0];
         if (map->trigger[1].present) r2 = &map->trigger[1];
+        lx = axis_source(map, 0, lx);
+        ly = axis_source(map, 1, ly);
+        right_x = axis_source(map, 2, right_x);
+        right_y = axis_source(map, 3, right_y);
+        l2 = axis_source(map, 4, l2);
+        r2 = axis_source(map, 5, r2);
         analog_l2 = (l2 != NULL);
         analog_r2 = (r2 != NULL);
 
@@ -415,17 +475,31 @@ int xcp_hid_decode(const xcp_hid_map *map, const uint8_t *buf, size_t len,
         const xcp_hid_field *f = &map->button[i];
 
         if (!field_for_report(f, rid)) continue;
+        raw_mask |= 1u << i;
+        int down = get_bits(d, len, f) != 0;
+        if (down) raw |= 1u << i;
         if (map->button_bits[i] != 0) {
             mask |= map->button_bits[i];
-            if (get_bits(d, len, f) != 0) pressed |= map->button_bits[i];
+            if (down) pressed |= map->button_bits[i];
         }
         used = 1;
     }
 
     if (field_for_report(&map->hat, rid)) {
-        int32_t h = get_bits(d, len, &map->hat) - map->hat.logical_min;
+        int64_t h = (int64_t)get_bits(d, len, &map->hat) - map->hat.logical_min;
+        int64_t last = (int64_t)map->hat.logical_max - map->hat.logical_min;
         mask |= XCP_BTN_UP | XCP_BTN_DOWN | XCP_BTN_LEFT | XCP_BTN_RIGHT;
-        if (h >= 0 && h < 8) pressed |= dirs[h];
+        if (h >= 0 && h <= last && h < 8) {
+            /* A four-position hat reports only the cardinal directions. */
+            pressed |= dirs[last == 3 ? h * 2 : h];
+        }
+        used = 1;
+    }
+    for (i = 0; i < XCP_HID_DPAD_DIRECTIONS; ++i) {
+        const xcp_hid_field *direction = &map->dpad[i];
+        if (!field_for_report(direction,rid)) continue;
+        mask |= dpad_bits[i];
+        if (get_bits(d,len,direction) != 0) pressed |= dpad_bits[i];
         used = 1;
     }
 
@@ -440,7 +514,22 @@ int xcp_hid_decode(const xcp_hid_map *map, const uint8_t *buf, size_t len,
 
     if (!used) return 0;
 
-    out->buttons = (out->buttons & ~mask) | pressed;
+    if (buttons) buttons->raw_pressed = (buttons->raw_pressed & ~raw_mask) | raw;
+    if (buttons && map->has_report_ids) {
+        buttons->by_report[rid] = pressed;
+        out->buttons = 0;
+        for (i = 0; i < 256; ++i) out->buttons |= buttons->by_report[i];
+        if (!analog_l2) out->left_trigger = out->buttons & XCP_BTN_L2 ? 255 : 0;
+        if (!analog_r2) out->right_trigger = out->buttons & XCP_BTN_R2 ? 255 : 0;
+    } else {
+        out->buttons = (out->buttons & ~mask) | pressed;
+    }
     out->connected = 1;
     return 1;
+}
+
+int xcp_hid_decode(const xcp_hid_map *map, const uint8_t *buf, size_t len,
+                   xcp_pad_state *out)
+{
+    return xcp_hid_decode_tracked(map, buf, len, out, NULL);
 }

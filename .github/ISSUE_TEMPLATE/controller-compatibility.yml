@@ -1,0 +1,43 @@
+name: Controller compatibility
+description: Report a PS4 controller, input mapping or reconnect issue
+title: "[Controller] "
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Controller and connection
+      description: Include the exact model, USB mode, cable or receiver, and VID/PID if known.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: PS4 firmware and build versions
+      description: Include firmware, GoldHEN version, and the AnyController payload and Companion builds you tested.
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: What happened?
+      options:
+        - "Unknown"
+        - "Device absent from USB"
+        - "Device detected; no controls registered"
+        - "Controls registered; user or game input failed"
+        - "Input works with mapping or reconnect problems"
+        - "Menu and game work, including after reconnect"
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Reproduction and result
+      description: Include the game, buttons affected, whether a second controller was connected, and what happened after reconnecting.
+    validations:
+      required: true
+  - type: textarea
+    id: support
+    attributes:
+      label: Diagnostic summary
+      description: "Export a report from Companion Support before restarting. Paste the output of python tools/read_support.py report.xcpdiag --summary, or share a reviewed report in a ZIP. Keep raw logs, serial numbers, IP addresses, account information and credentials private."

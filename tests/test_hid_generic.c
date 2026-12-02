@@ -303,6 +303,58 @@ XCP_TEST(hid_generic_report_ids_split_fields)
     XCP_CHECK_EQ_INT(xcp_hid_decode(&m, r, 2, &s), 0);
 }
 
+XCP_TEST(hid_generic_four_position_hat)
+{
+    uint8_t descriptor[sizeof(g_hat_min_desc)];
+    memcpy(descriptor,g_hat_min_desc,sizeof(descriptor));
+    for (size_t i = 0; i + 1 < sizeof(descriptor); ++i) {
+        if (descriptor[i] == 0x25 && descriptor[i+1] == 0x08) {
+            descriptor[i+1] = 0x04;
+            break;
+        }
+    }
+
+    xcp_hid_map map;
+    xcp_pad_state state = {0};
+    uint8_t report[] = {0, 128, 128, 0};
+    const uint32_t directions[] = {0, XCP_BTN_UP, XCP_BTN_RIGHT,
+                                  XCP_BTN_DOWN, XCP_BTN_LEFT, 0};
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(descriptor,sizeof(descriptor),0,0,&map),1);
+    for (uint8_t value = 0; value < sizeof(directions)/sizeof(directions[0]); ++value) {
+        report[3] = value;
+        XCP_CHECK_EQ_INT(xcp_hid_decode(&map,report,sizeof(report),&state),1);
+        XCP_CHECK_EQ_HEX(state.buttons,directions[value]);
+    }
+}
+
+XCP_TEST(hid_generic_discrete_dpad_is_independent)
+{
+    static const uint8_t descriptor[] = {
+        0x05,0x01,0x09,0x05,0xA1,0x01,0x85,0x01,
+        0x09,0x30,0x09,0x31,0x15,0x00,0x26,0xFF,0x00,0x75,0x08,0x95,0x02,0x81,0x02,
+        0x85,0x02,0x19,0x90,0x29,0x93,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x04,0x81,0x02,
+        0x75,0x04,0x95,0x01,0x81,0x01,0xC0,
+    };
+    xcp_hid_map map;
+    xcp_pad_state state = {0};
+    xcp_hid_button_state buttons = {0};
+    const uint8_t stick[] = {1, 200, 30};
+    const uint8_t diagonal[] = {2, 0x05};
+    const uint8_t neutral[] = {2, 0};
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(descriptor,sizeof(descriptor),0,0,&map),1);
+    XCP_CHECK_EQ_INT(xcp_hid_decode_tracked(&map,diagonal,1,&state,&buttons),0);
+    XCP_CHECK_EQ_INT(xcp_hid_decode_tracked(&map,diagonal,sizeof(diagonal),&state,&buttons),1);
+    XCP_CHECK_EQ_HEX(state.buttons,XCP_BTN_UP | XCP_BTN_RIGHT);
+    XCP_CHECK_EQ_INT(xcp_hid_decode_tracked(&map,stick,sizeof(stick),&state,&buttons),1);
+    XCP_CHECK_EQ_INT(state.left_x,200);
+    XCP_CHECK_EQ_INT(state.left_y,30);
+    XCP_CHECK_EQ_HEX(state.buttons,XCP_BTN_UP | XCP_BTN_RIGHT);
+    XCP_CHECK_EQ_INT(xcp_hid_decode_tracked(&map,neutral,sizeof(neutral),&state,&buttons),1);
+    XCP_CHECK_EQ_HEX(state.buttons,0);
+    XCP_CHECK_EQ_INT(state.left_x,200);
+    XCP_CHECK_EQ_INT(state.left_y,30);
+}
+
 XCP_TEST(hid_generic_nonstandard_hat_range)
 {
     xcp_hid_map   m;
@@ -724,6 +776,27 @@ XCP_TEST(hid_generic_brake_and_accelerator_are_triggers)
     XCP_CHECK(s.buttons & XCP_BTN_R2);
 }
 
+XCP_TEST(hid_generic_reports_the_input_report_length)
+{
+    xcp_hid_map m;
+
+    /* 11 buttons + padding (2 bytes), four 8-bit axes, hat nibble + padding. */
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(g_gamepad_desc,
+                                              sizeof(g_gamepad_desc),
+                                              0x1234, 0x5678, &m), 1);
+    XCP_CHECK_EQ_INT(m.report_len, 7);
+
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(g_hat_physical_desc,
+                                              sizeof(g_hat_physical_desc),
+                                              0x1234, 0x5678, &m), 1);
+    XCP_CHECK_EQ_INT(m.report_len, 4);
+
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(g_brake_accel_desc,
+                                              sizeof(g_brake_accel_desc),
+                                              0x1234, 0x5678, &m), 1);
+    XCP_CHECK_EQ_INT(m.report_len, 7);
+}
+
 XCP_TEST(hid_generic_digital_triggers_set_analog_value)
 {
     xcp_hid_map   m;
@@ -751,19 +824,128 @@ XCP_TEST(hid_generic_digital_triggers_set_analog_value)
     XCP_CHECK_EQ_INT(s.left_trigger, 0);
 }
 
+XCP_TEST(hid_generic_tracked_keeps_shared_destinations_pressed)
+{
+    xcp_hid_map map = {0};
+    xcp_hid_button_state history = {0};
+    xcp_pad_state pad = {0};
+    map.has_report_ids = 1;
+    map.button_count = 2;
+    for (unsigned i = 0; i < 2; ++i) {
+        map.button[i].report_id = (uint8_t)(i + 1);
+        map.button[i].present = 1;
+        map.button[i].bit_size = 1;
+        xcp_hid_set_button(&map, i + 1, XCP_BTN_CROSS);
+    }
+    const uint8_t reports[][2] = {{1,1},{2,1},{1,0},{2,0}};
+    for (unsigned i = 0; i < 4; ++i) {
+        XCP_CHECK_EQ_INT(xcp_hid_decode_tracked(&map,reports[i],2,&pad,&history),1);
+        XCP_CHECK_EQ_HEX(pad.buttons, i < 3 ? XCP_BTN_CROSS : 0);
+    }
+    xcp_hid_set_button(&map, 2, 0);
+    XCP_CHECK_EQ_INT(xcp_hid_decode_tracked(&map,reports[1],2,&pad,&history),1);
+    XCP_CHECK_EQ_HEX(pad.buttons,0);
+    XCP_CHECK_EQ_HEX(history.raw_pressed,2);
+}
+
+XCP_TEST(hid_generic_composite_prefers_gamepad_fields)
+{
+    uint8_t desc[sizeof(g_mouse_desc) + sizeof(g_gamepad_report_id_desc) + 2];
+    memcpy(desc, g_mouse_desc, 6);
+    desc[6] = 0x85;
+    desc[7] = 0x06;
+    memcpy(desc + 8, g_mouse_desc + 6, sizeof(g_mouse_desc) - 6);
+    memcpy(desc + sizeof(g_mouse_desc) + 2, g_gamepad_report_id_desc,
+           sizeof(g_gamepad_report_id_desc));
+    xcp_hid_map map;
+    xcp_pad_state state = {0};
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(desc,sizeof(desc),0,0,&map),1);
+    XCP_CHECK_EQ_INT(map.axis[XCP_HID_AXIS_X].report_id,7);
+    XCP_CHECK_EQ_INT(map.button[0].report_id,7);
+    const uint8_t mouse[] = {6,1,10,20};
+    XCP_CHECK_EQ_INT(xcp_hid_decode(&map,mouse,sizeof(mouse),&state),0);
+    const uint8_t pad[] = {7,1,0,128,128,128,128,8};
+    XCP_CHECK_EQ_INT(xcp_hid_decode(&map,pad,sizeof(pad),&state),1);
+    XCP_CHECK_EQ_INT(state.left_x,128);
+    XCP_CHECK(state.buttons != 0);
+}
+
+XCP_TEST(hid_generic_signed_negative_maximum)
+{
+    uint8_t desc[sizeof(g_signed_axes_desc)];
+    memcpy(desc,g_signed_axes_desc,sizeof(desc));
+    for (size_t i = 1; i < sizeof(desc); ++i)
+        if (desc[i-1] == 0x25 && desc[i] == 0x7F) desc[i] = 0xFF;
+    xcp_hid_map map;
+    xcp_pad_state state = {0};
+    const uint8_t report[] = {0,0x81,0xFF};
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(desc,sizeof(desc),0,0,&map),1);
+    XCP_CHECK_EQ_INT(map.axis[XCP_HID_AXIS_X].logical_max,-1);
+    XCP_CHECK_EQ_INT(xcp_hid_decode(&map,report,sizeof(report),&state),1);
+    XCP_CHECK_EQ_INT(state.left_x,0);
+    XCP_CHECK_EQ_INT(state.left_y,255);
+}
+
+XCP_TEST(hid_generic_keeps_vendor_application_fallback)
+{
+    uint8_t desc[sizeof(g_gamepad_desc) + 1] = {0x06,0x00,0xFF};
+    xcp_hid_map map;
+    memcpy(desc + 3,g_gamepad_desc + 2,sizeof(g_gamepad_desc) - 2);
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(desc,sizeof(desc),0,0,&map),1);
+    XCP_CHECK_EQ_INT(map.report_len,7);
+}
+
+XCP_TEST(dualsense_transport_rejects_non_input_frames)
+{
+    uint8_t report[XCP_DUALSENSE_REPORT_SIZE] = {XCP_DUALSENSE_REPORT_ID};
+    XCP_CHECK(xcp_dualsense_usb_input(report,sizeof(report)));
+    XCP_CHECK(!xcp_dualsense_usb_input(report,sizeof(report)-1));
+    XCP_CHECK(!xcp_dualsense_usb_input(report,XCP_DUALSENSE_MIN_SIZE));
+    report[0] = 0x05;
+    XCP_CHECK(!xcp_dualsense_usb_input(report,41));
+    XCP_CHECK(!xcp_dualsense_usb_input(report,sizeof(report)));
+}
+
+XCP_TEST(hid_generic_remaps_axis_sources_by_device)
+{
+    xcp_hid_map map;
+    xcp_pad_state state = {0};
+    const uint8_t frame[] = {0,128,129,30,40,170,220};
+    XCP_CHECK_EQ_INT(xcp_hid_parse_descriptor(g_triggers_desc,sizeof(g_triggers_desc),0,0,&map),1);
+    map.axis_map[2] = XCP_HID_AXIS_RX + 1;
+    map.axis_map[3] = XCP_HID_AXIS_RY + 1;
+    map.axis_map[4] = XCP_HID_AXIS_Z + 1;
+    map.axis_map[5] = XCP_HID_AXIS_OFF;
+    xcp_pad_state_centre_sticks(&state);
+    XCP_CHECK_EQ_INT(xcp_hid_decode(&map,frame,sizeof(frame),&state),1);
+    XCP_CHECK_EQ_INT(state.right_x,170);
+    XCP_CHECK_EQ_INT(state.right_y,220);
+    XCP_CHECK_EQ_INT(state.left_trigger,30);
+    XCP_CHECK_EQ_INT(state.right_trigger,0);
+}
+
 void xcp_register_hid_generic_tests(void)
 {
     XCP_RUN(hid_generic_physical_range_does_not_replace_logical);
     XCP_RUN(hid_generic_signed_physical_minimum);
     XCP_RUN(hid_generic_brake_and_accelerator_are_triggers);
     XCP_RUN(hid_generic_digital_triggers_set_analog_value);
+    XCP_RUN(hid_generic_reports_the_input_report_length);
     XCP_RUN(hid_generic_parses_buttons_axes_and_hat);
     XCP_RUN(hid_generic_decodes_a_report);
     XCP_RUN(hid_generic_uses_the_report_id);
     XCP_RUN(hid_generic_rejects_a_mouse);
     XCP_RUN(hid_generic_decodes_signed_axes);
     XCP_RUN(hid_generic_report_ids_split_fields);
+    XCP_RUN(hid_generic_composite_prefers_gamepad_fields);
+    XCP_RUN(hid_generic_signed_negative_maximum);
+    XCP_RUN(hid_generic_keeps_vendor_application_fallback);
+    XCP_RUN(hid_generic_remaps_axis_sources_by_device);
+    XCP_RUN(dualsense_transport_rejects_non_input_frames);
+    XCP_RUN(hid_generic_tracked_keeps_shared_destinations_pressed);
     XCP_RUN(hid_generic_nonstandard_hat_range);
+    XCP_RUN(hid_generic_four_position_hat);
+    XCP_RUN(hid_generic_discrete_dpad_is_independent);
     XCP_RUN(hid_generic_triggers_release);
     XCP_RUN(hid_generic_rejects_a_keyboard);
     XCP_RUN(hid_generic_rejects_malformed_descriptors);

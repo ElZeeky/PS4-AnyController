@@ -73,3 +73,14 @@ to the port.
 * Licence: MIT
 * Used only as a local C compiler for the PC-side tests and tools on a machine
   with no other toolchain installed. Not part of the shipped payload.
+
+## Companion components
+
+* **OneFamily** ([source](https://github.com/ChiricoG/OneFamily)): controller
+  glyph artwork adapted in `app/rebuild/button_glyphs.h`. The upstream notice
+  is in [third_party/OneFamily/LICENSE](third_party/OneFamily/LICENSE).
+* **Inter** ([source](https://github.com/rsms/inter)): font and baked glyphs.
+  The font licence is in [app/assets/Inter-OFL.txt](app/assets/Inter-OFL.txt).
+* **Monocypher 4.0.3**: the optional Ed25519 verifier.
+  See its [source revision](third_party/Monocypher/UPSTREAM.md) and
+  [licence](third_party/Monocypher/LICENCE.md).

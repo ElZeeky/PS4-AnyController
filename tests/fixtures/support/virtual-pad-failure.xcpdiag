@@ -1,0 +1,15 @@
+XCPDIAG 1
+SECTION summary.txt 118 dd0b98e7f4f13a7277413d51b2cc7576c9e3069b3702787cbd427a325360124a
+Synthetic support example
+Case: virtual-pad-failure
+Observation: Decoded reports observed without a ready virtual pad
+SECTION companion.jsonl 85 c34f7afc525718b921d0d20445c597fe5f4a11e134f79ba98cd19329be0d116f
+{"schema":1,"session":1,"seq":1,"mono_us":1200,"event":"diagnostics.open","value":0}
+SECTION payload.txt 81 f84f88972959cf5de034927df345bbf949c4e8940e065cd4f1c4777c875055e1
+Source: synthetic payload status
+ids=045E:028E
+connection_reports=16
+pad=pending
+SECTION transport.txt 21 408c1d11f7e811bd106f307366c1ad9dbdecc68e0c7b3c3f17207989669a501e
+USB interface opened
+END

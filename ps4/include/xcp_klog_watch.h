@@ -21,6 +21,12 @@ typedef struct xcp_klog_watch {
     char    line[XCP_KLOG_LINE_MAX];
     unsigned used;
     int      saw_marker;
+    /* /dev/klog, read in addition when the TCP server accepted the connection
+     * but relays nothing (it hands its lines to one reader, and another payload
+     * may already hold the log). -1 when not open. */
+    int32_t fd2;
+    char    line2[XCP_KLOG_LINE_MAX];
+    unsigned used2;
 } xcp_klog_watch;
 
 /* Opens GoldHEN's klog TCP server, falling back to /dev/klog. Returns 0 on

@@ -16,8 +16,11 @@
 
 #include "xcp/pad_state.h"
 
-#define XCP_HID_MAX_BUTTONS 24
+#include "xcp/config.h"
+
+#define XCP_HID_MAX_BUTTONS XCP_RAW_HID_BUTTONS
 #define XCP_HID_AXES        6
+#define XCP_HID_DPAD_DIRECTIONS 4
 
 /* Axis indices, in USB HID Generic Desktop order. */
 enum {
@@ -41,13 +44,20 @@ typedef struct xcp_hid_field {
 typedef struct xcp_hid_map {
     uint8_t      has_report_ids;
     uint8_t      button_count;
+    /* Size in bytes of the largest input report the descriptor declares,
+     * report id byte included. A transport that reads one report at a time
+     * needs it: see the USB backend. */
+    uint16_t     report_len;
     xcp_hid_field axis[XCP_HID_AXES];
     xcp_hid_field hat;
+    /* Generic Desktop usages 0x90..0x93, in Up/Down/Right/Left order. */
+    xcp_hid_field dpad[XCP_HID_DPAD_DIRECTIONS];
     /* Simulation Controls page: [0] Brake (0xC5) = L2, [1] Accelerator (0xC4) = R2.
      * Pads in Android mode declare their analog triggers this way. */
     xcp_hid_field trigger[2];
     xcp_hid_field button[XCP_HID_MAX_BUTTONS];
     uint32_t     button_bits[XCP_HID_MAX_BUTTONS];
+    uint8_t      axis_map[XCP_HID_AXIS_OUTPUTS];
 } xcp_hid_map;
 
 /*
@@ -75,5 +85,15 @@ void xcp_hid_set_button(xcp_hid_map *map, unsigned button, uint32_t bits);
  */
 int xcp_hid_decode(const xcp_hid_map *map, const uint8_t *buf, size_t len,
                    xcp_pad_state *out);
+
+/* Keep presses from different report IDs independent, including when more
+   than one physical input maps to the same virtual button. */
+typedef struct xcp_hid_button_state {
+    uint32_t by_report[256];
+    uint32_t raw_pressed;
+} xcp_hid_button_state;
+
+int xcp_hid_decode_tracked(const xcp_hid_map *map, const uint8_t *buf, size_t len,
+                          xcp_pad_state *out, xcp_hid_button_state *buttons);
 
 #endif /* XCP_HID_GENERIC_H */

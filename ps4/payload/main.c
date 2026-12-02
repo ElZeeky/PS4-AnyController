@@ -27,6 +27,7 @@
  */
 #include "xcp_klog_watch.h"
 #include "xcp_log.h"
+#include "xcp_runtime.h"
 #include "xcp_pad_patch.h"
 #include "xcp_vda.h"
 
@@ -71,13 +72,27 @@
 
 #define XCP_PAYLOAD_VERSION "1.2.0-dev"
 
+/* How often the config file is re-read. It is a few hundred bytes, so the
+ * cost is a stat-free open+read, and it is what makes a saved setting take
+ * effect without restarting the payload. */
+#define XCP_CONFIG_POLL_US 2000000ULL
+
+/* How often the status file the companion app reads is rewritten. Its FTP
+ * modification time is how the companion decides the payload is alive. */
+#define XCP_STATUS_INTERVAL_US 2000000ULL
+
 extern uint32_t kernel_get_fw_version(void);
 
 /* An AddDevice call can create a device even when the kernel log never names it,
  * and an unnamed device is never removed. Retrying forever therefore piles up
  * orphan virtual pads. Stop after this many attempts; replugging the controller
  * starts the count again. */
-#define XCP_PAD_MAX_ATTEMPTS 3
+#define XCP_PAD_MAX_ATTEMPTS 2
+
+/* After opening a source, give the console this long to finish its own events
+ * (taking the interfaces from its drivers makes it emit some) before asking for
+ * a virtual pad, so a stray device event is not taken for ours. */
+#define XCP_SETTLE_AFTER_OPEN_US 1500000
 
 /* How long to wait for our own marker to come back through the klog reader. */
 #define XCP_KLOG_PROBE_MS 1000
@@ -92,6 +107,11 @@ extern uint32_t kernel_get_fw_version(void);
 
 /* Reports that arrive but never decode: log the shape of one after this many. */
 #define XCP_UNDECODED_LOG_AFTER 20u
+
+/* A source that fails within this long of opening, before delivering anything,
+ * counts as "opens but sends no data". One that sat idle for longer and then
+ * went away was simply unplugged. */
+#define XCP_DEAD_OPEN_WINDOW_US 8000000
 
 static int g_add_attempts;
 static int g_gave_up_notified;
@@ -135,6 +155,15 @@ static void xcp_log_undecoded(xcp_controller_type type, const uint8_t *r,
 static void xcp_notify(const char *message)
 {
     OrbisNotificationRequest req;
+    const xcp_settings   *settings = xcp_runtime_settings();
+
+    /*
+     * The very first notice is sent before the config has been read, so it
+     * always uses the built-in policy - which is on. After that the user's
+     * choice in [general] notifications applies, so a console used for
+     * capture or streaming can be kept quiet.
+     */
+    if (settings->notifications == 0) return;
 
     memset(&req, 0, sizeof(req));
     req.type     = NotificationRequest;
@@ -160,9 +189,12 @@ static void xcp_capture_report(const uint8_t *buf, size_t len)
 {
     char   line[3 * XCP_USB_MAX_REPORT + 32];
     int    used;
+    int    limit = (int)xcp_runtime_settings()->capture_reports;
     size_t i;
 
-    if (g_captured >= XCP_CAPTURE_REPORTS) return;
+    /* 0 disables the capture, which is the default-off switch for
+     * streaming setups where the log should stay small. */
+    if (limit <= 0 || g_captured >= limit) return;
 
     /*
      * Only record a change. An idle pad streams the same report hundreds of
@@ -183,7 +215,7 @@ static void xcp_capture_report(const uint8_t *buf, size_t len)
     if (used > 0) printf("%s\n", line);
 
     g_captured++;
-    if (g_captured == XCP_CAPTURE_REPORTS) {
+    if (g_captured == limit) {
         printf(XCP_TAG "capture complete. Paste every line containing xcpcapture "
                        "into a file and run: "
                        "AnyController-Inspector --play capture.txt\n");
@@ -237,6 +269,28 @@ static void xcp_dump_usb(xcp_usb_backend *usb)
 static int xcp_fw_is_1100(uint32_t fw)
 {
     return ((fw >> 16) & 0xFFFFu) == 0x1100u;
+}
+
+/*
+ * Build the decoder config for a source: the family defaults first, then the
+ * user's file on top. AUTO entries keep the family default, so a DualSense
+ * is not given the Xbox Y inversion just because a global value exists.
+ */
+static void xcp_build_source_cfg(xcp_controller_type type,
+                                 xcp_controller_type previous,
+                                 xcp_config *cfg)
+{
+    xcp_config_for_source(type, previous, cfg);
+    xcp_settings_apply(xcp_runtime_settings(), cfg);
+}
+
+static void xcp_apply_hid_mapping(xcp_hid_map *map, const xcp_config *cfg)
+{
+    memcpy(map->axis_map, cfg->hid_axis_map, sizeof(map->axis_map));
+    for (unsigned i = 0; i < XCP_RAW_HID_BUTTONS; ++i) {
+        unsigned target = cfg->hid_button_map[i];
+        if (target) xcp_hid_set_button(map, i + 1, xcp_remap_bit(target));
+    }
 }
 
 /*
@@ -395,7 +449,7 @@ int main(int argc, char *argv[])
     xcp_controller_type previous_type = XCP_CTRL_NONE;
     uint64_t            last_scan = 0;
     uint64_t            last_try  = 0;
-    uint64_t            last_input_us = 0;
+    uint64_t            last_alive_us = 0;
     int                 have_state = 0;
     int                 skip_first_report = 0;
     uint32_t            touchpad_prev = 0;
@@ -404,14 +458,26 @@ int main(int argc, char *argv[])
     uint64_t            touchpad_last_us = 0;
     int                 logged_insert = 0;
     int                 dead_opens = 0;
+    int                 got_input = 0;
+    uint64_t            open_us = 0;
     int                 guide_down = 0;
     unsigned            undecoded = 0;
     int                 undecoded_logged = 0;
     uint64_t            last_dump = 0;
-    xcp_hid_map         hid_map;
+    xcp_hid_map         hid_map, hid_defaults;
+    xcp_hid_button_state hid_buttons = {0};
     int                 have_hid_map = 0;
     xcp_config          source_cfg;
+    xcp_controller_type layout_previous_type = XCP_CTRL_NONE;
     xcp_pad_state       state;
+    xcp_usb_device_info current_info;
+    int                 have_info = 0;
+    uint64_t            last_cfg_poll = 0;
+    uint64_t            last_status = 0;
+    uint32_t            reports_total = 0;
+    uint32_t            connection_reports = 0;
+    char                fw_text[16];
+    char                ids_text[16];
 
     (void)argc;
     (void)argv;
@@ -430,6 +496,13 @@ int main(int argc, char *argv[])
      */
     xcp_log_open();
 
+    /*
+     * Configuration before anything that depends on it, and never fatally:
+     * a missing or corrupt file leaves the documented defaults in place and
+     * the reason is visible in the status file and the log.
+     */
+    (void)xcp_runtime_init();
+
     {
         uint32_t fw = kernel_get_fw_version();
 
@@ -440,6 +513,9 @@ int main(int argc, char *argv[])
         printf(XCP_TAG "firmware %02X.%02X (raw 0x%08X)\n",
                (unsigned)((fw >> 24) & 0xFFu),
                (unsigned)((fw >> 16) & 0xFFu), (unsigned)fw);
+        snprintf(fw_text, sizeof(fw_text), "%02X.%02X",
+                 (unsigned)((fw >> 24) & 0xFFu),
+                 (unsigned)((fw >> 16) & 0xFFu));
         printf(XCP_TAG "sizeof(OrbisPadData) = %u\n",
                (unsigned)sizeof(OrbisPadData));
         printf(XCP_TAG "log file: %s\n", XCP_PAYLOAD_LOG_PATH);
@@ -468,11 +544,76 @@ int main(int argc, char *argv[])
 
     memset(&state, 0, sizeof(state));
     memset(&hid_map, 0, sizeof(hid_map));
-    xcp_config_default(&source_cfg);
+    memset(&current_info, 0, sizeof(current_info));
+    ids_text[0] = '\0';
+    snprintf(fw_text, sizeof(fw_text), "unknown");
+    xcp_build_source_cfg(XCP_CTRL_NONE, XCP_CTRL_NONE, &source_cfg);
     xcp_pad_state_centre_sticks(&state);
 
     for (;;) {
         uint64_t now = sceKernelGetProcessTime();
+
+        /* --- configuration: re-read it when its bytes change ----------- */
+        if (now - last_cfg_poll >= XCP_CONFIG_POLL_US) {
+            last_cfg_poll = now;
+            if (xcp_runtime_poll_config() == 1) {
+                char rev[16];
+
+                xcp_settings_format_revision(xcp_runtime_config_revision(),
+                                             rev, sizeof(rev));
+                /* Rebuild from the family defaults so AUTO keeps meaning
+                 * "whatever this controller needs", then overlay the file. */
+                printf(XCP_TAG "settings applied live (revision %s)\n", rev);
+                xcp_notify("XCP: settings applied");
+            }
+            if (handle && have_info) {
+                xcp_config previous_cfg = source_cfg;
+                xcp_build_source_cfg(type, layout_previous_type, &source_cfg);
+                xcp_runtime_apply_device_preset(current_info.vid, current_info.pid, &source_cfg);
+                if (have_hid_map &&
+                    (memcmp(previous_cfg.hid_button_map, source_cfg.hid_button_map,
+                            sizeof(source_cfg.hid_button_map)) ||
+                     memcmp(previous_cfg.hid_axis_map, source_cfg.hid_axis_map,
+                            sizeof(source_cfg.hid_axis_map)))) {
+                    hid_map = hid_defaults;
+                    xcp_apply_hid_mapping(&hid_map, &source_cfg);
+                    memset(&hid_buttons, 0, sizeof(hid_buttons));
+                    xcp_pad_state_centre_sticks(&state);
+                }
+                if (!source_cfg.touchpad_chord && touchpad_latched) {
+                    touchpad_latched = 0;
+                    state.buttons &= ~XCP_BTN_TOUCHPAD;
+                }
+            }
+        }
+
+        /* --- status file for the companion app ------------------------- */
+        if (now - last_status >= XCP_STATUS_INTERVAL_US) {
+            xcp_runtime_status st;
+
+            last_status = now;
+            if (have_info) {
+                snprintf(ids_text, sizeof(ids_text), "%04X:%04X",
+                         (unsigned)current_info.vid,
+                         (unsigned)current_info.pid);
+            }
+            memset(&st, 0, sizeof(st));
+            st.version    = XCP_PAYLOAD_VERSION;
+            st.build      = __DATE__ " " __TIME__;
+            st.firmware   = fw_text;
+            st.uptime_s   = (uint32_t)(now / 1000000ULL);
+            st.controller = have_info ? xcp_controller_type_name(type) : "";
+            st.ids        = have_info ? ids_text : "";
+            st.pad        = dev.owned ? "ready" : (handle ? "pending" : "absent");
+            st.reports    = reports_total;
+            st.connection_reports = have_info ? connection_reports : 0;
+            if (have_info && have_hid_map) {
+                for (unsigned i = 0; i < hid_map.button_count; ++i)
+                    if (hid_map.button[i].present) st.hid_buttons |= 1u << i;
+                st.hid_pressed = hid_buttons.raw_pressed;
+            }
+            xcp_runtime_write_status(&st);
+        }
 
         /* --- find the input source ------------------------------------- */
         if (!handle && usb &&
@@ -508,12 +649,20 @@ int main(int argc, char *argv[])
                      * own 3537:1015 Xbox mode) are NOT rotated, and applying
                      * the workaround to them swaps their face buttons.
                      */
-                    xcp_config_for_source(opened_type,
-                                          info.vid == XCP_VID_MICROSOFT
-                                              ? previous_type : XCP_CTRL_NONE,
-                                          &source_cfg);
+                    layout_previous_type = info.vid == XCP_VID_MICROSOFT
+                                               ? previous_type : XCP_CTRL_NONE;
+                    xcp_build_source_cfg(opened_type, layout_previous_type, &source_cfg);
+                    xcp_runtime_apply_device_preset(info.vid, info.pid, &source_cfg);
+                    if (have_hid_map) {
+                        hid_defaults = hid_map;
+                        xcp_apply_hid_mapping(&hid_map, &source_cfg);
+                        memset(&hid_buttons, 0, sizeof(hid_buttons));
+                    }
                     type = opened_type;
                     previous_type = opened_type;
+                    current_info = info;
+                    have_info = 1;
+                    connection_reports = 0;
                     if (source_cfg.manba_post_switch_layout) {
                         printf(XCP_TAG "post-Switch Xbox face layout workaround "
                                        "active\n");
@@ -523,8 +672,10 @@ int main(int argc, char *argv[])
                         printf(XCP_TAG "start-up handshake for %s failed; the "
                                        "pad may stay silent\n", info.name);
                     }
-                    last_input_us = now;
+                    last_alive_us = now;
                     have_state = 0;
+                    got_input = 0;
+                    open_us = now;
                     undecoded = 0;
                     undecoded_logged = 0;
                     guide_down = 0;
@@ -532,6 +683,17 @@ int main(int argc, char *argv[])
                     g_gave_up_notified = 0;
                     xcp_pad_state_centre_sticks(&state);
                     state.connected = 0;
+                    /*
+                     * An event-driven HID pad sends nothing until a button
+                     * changes, so waiting for its first report means the
+                     * console never shows the assignment prompt. Its report
+                     * descriptor has already proved it is a gamepad: create
+                     * the virtual pad now, centred, and let input follow.
+                     */
+                    if (type == XCP_CTRL_HID_GENERIC) {
+                        state.connected = 1;
+                        have_state = 1;
+                    }
                     /*
                      * Only the Xbox drivers publish the synthetic all-neutral
                      * sample with 0x8000/0x7FFF sticks. A Switch first packet
@@ -551,7 +713,7 @@ int main(int argc, char *argv[])
                      * held until the pad releases it.
                      */
                     touchpad_passthrough =
-                        (type == XCP_CTRL_DUALSENSE);
+                        (type == XCP_CTRL_DUALSENSE || type == XCP_CTRL_HID_GENERIC);
                     printf(XCP_TAG "input source ready: %s (%s)\n",
                            info.name, xcp_controller_type_name(type));
                 }
@@ -566,6 +728,7 @@ int main(int argc, char *argv[])
 
         /* --- keep the virtual pad in step with the input source -------- */
         if (handle && have_state && !dev.owned &&
+            now - open_us >= XCP_SETTLE_AFTER_OPEN_US &&
             now - last_try >= XCP_PAD_RETRY_INTERVAL_US) {
             last_try = now;
             if (xcp_create_virtual_pad(&dev) == 0) {
@@ -590,7 +753,7 @@ int main(int argc, char *argv[])
             if (ret == XCP_USB_OK) {
                 int guide;
 
-                last_input_us = now;
+                last_alive_us = now;
                 xcp_capture_report(report, len);
                 /* The Xbox button has its own GIP message, not a bit in the
                  * 0x20 input report; without this the PS button never fires. */
@@ -620,12 +783,25 @@ int main(int argc, char *argv[])
 
                     if (type == XCP_CTRL_HID_GENERIC) {
                         decoded = have_hid_map &&
-                                  xcp_hid_decode(&hid_map, report, len, &state);
+                                  xcp_hid_decode_tracked(&hid_map, report, len, &state, &hid_buttons);
                     } else {
                         decoded = xcp_decode(type, report, len, &source_cfg,
                                              &state);
                     }
                     if (decoded) {
+                        if (source_cfg.swap_shoulders) {
+                            uint32_t pair = state.buttons & (XCP_BTN_L1 | XCP_BTN_R1);
+                            state.buttons = (state.buttons & ~(XCP_BTN_L1 | XCP_BTN_R1)) |
+                                            ((pair & XCP_BTN_L1) << 1) | ((pair & XCP_BTN_R1) >> 1);
+                        }
+                        if (source_cfg.swap_triggers) {
+                            uint32_t pair = state.buttons & (XCP_BTN_L2 | XCP_BTN_R2);
+                            state.buttons = (state.buttons & ~(XCP_BTN_L2 | XCP_BTN_R2)) |
+                                            ((pair & XCP_BTN_L2) << 1) | ((pair & XCP_BTN_R2) >> 1);
+                            uint8_t left = state.left_trigger;
+                            state.left_trigger = state.right_trigger;
+                            state.right_trigger = left;
+                        }
                         if (guide_down) state.buttons |= XCP_BTN_PS;
                         /*
                          * The Manba's M-buttons are firmware macros: an
@@ -647,8 +823,11 @@ int main(int argc, char *argv[])
                             touchpad_last_us = now;
                         }
                         have_state = 1;
+                        got_input = 1;
+                        reports_total++;
+                        if (connection_reports < UINT32_MAX) ++connection_reports;
                         dead_opens = 0;
-                    } else if (!have_state && !undecoded_logged &&
+                    } else if (!got_input && !undecoded_logged &&
                                ++undecoded >= XCP_UNDECODED_LOG_AFTER) {
                         undecoded_logged = 1;
                         xcp_log_undecoded(type, report, len);
@@ -656,7 +835,12 @@ int main(int argc, char *argv[])
                 }
                 /* A report that does not decode is ignored on purpose: some pads
                  * interleave vendor messages with input reports. */
-            } else if (ret == XCP_USB_DISCONNECT) {
+            } else if (ret == XCP_USB_NO_DATA) {
+                /* A timed-out transfer means the endpoint is alive. An idle
+                 * event-driven pad sends nothing until a button changes, and a
+                 * single error after a long idle must not read as "gone". */
+                last_alive_us = now;
+            } else if (ret == XCP_USB_DISCONNECT || ret == XCP_USB_SOURCE_REMOVED) {
                 /*
                  * One failed transfer is not a removal. This pad - and the
                  * system's own driver, which also wants it - hiccups, and
@@ -664,10 +848,11 @@ int main(int argc, char *argv[])
                  * what made the console thrash through device ids. Only believe
                  * the source is gone once nothing has decoded for a full second.
                  */
-                if (now - last_input_us > XCP_INPUT_DEAD_US) {
-                    printf(XCP_TAG "input source really gone (no data for %u ms)\n",
-                           (unsigned)((now - last_input_us) / 1000));
-                    if (!have_state) {
+                if (ret == XCP_USB_SOURCE_REMOVED || now - last_alive_us > XCP_INPUT_DEAD_US) {
+                    printf(XCP_TAG "input source really gone (no successful "
+                                   "transfer for %u ms)\n",
+                           (unsigned)((now - last_alive_us) / 1000));
+                    if (!got_input && now - open_us < XCP_DEAD_OPEN_WINDOW_US) {
                         dead_opens++;
                         if (dead_opens == 3) {
                             xcp_notify("XCP: controller opens but sends no "
@@ -679,6 +864,7 @@ int main(int argc, char *argv[])
                     usb->close(NULL, handle);
                     handle     = NULL;
                     have_state = 0;
+                    have_info  = 0;
                     touchpad_latched = 0;
                     touchpad_prev = 0;
                 }
@@ -711,7 +897,12 @@ int main(int argc, char *argv[])
         }
 
         if (dev.owned) {
-            int32_t ins = xcp_vda_insert_state(&dev, have_state ? &state : NULL);
+            xcp_pad_state output;
+            if (have_state) {
+                output = state;
+                output.buttons = xcp_remap_buttons(state.buttons, source_cfg.button_map);
+            }
+            int32_t ins = xcp_vda_insert_state(&dev, have_state ? &output : NULL);
 
             /* Report the first fed sample once, so the log proves whether the
              * virtual pad accepts data at all - the whole point of this run. */
@@ -722,6 +913,12 @@ int main(int argc, char *argv[])
             }
         }
 
-        sceKernelUsleep(have_state ? XCP_POLL_INTERVAL_US : XCP_IDLE_INTERVAL_US);
+        /* The idle rate is a setting: on a console that is busy with a game the
+         * 16 ms default is invisible, and a pad that opens but stays silent
+         * costs less if this is raised. */
+        sceKernelUsleep(have_state
+                            ? XCP_POLL_INTERVAL_US
+                            : (uint32_t)xcp_runtime_settings()->idle_poll_ms *
+                                  1000u);
     }
 }

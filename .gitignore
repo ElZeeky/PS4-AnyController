@@ -38,3 +38,27 @@
 
 # Local console captures pasted into the repo root
 /*.log
+
+# The OneFamily reference checkout used for the architecture comparison
+/.onefamily/
+/OneFamily-main.zip
+
+# Local support exports and private release signing material
+*.xcpdiag
+!/tests/fixtures/support/*.xcpdiag
+AnyController-capture-*.txt
+*.xcpupdate
+*.pem
+*.pfx
+*.key
+
+# Python bytecode from the companion hub
+__pycache__/
+*.pyc
+
+# Companion build byproducts
+/app/*.pkg
+/app/eboot.bin
+/app/assets/payload/
+/build/app/
+/build/preview*

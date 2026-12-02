@@ -9,6 +9,7 @@
 #ifndef XCP_REPORT_H
 #define XCP_REPORT_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Controller families we can decode. */
@@ -20,7 +21,8 @@ typedef enum xcp_controller_type {
     XCP_CTRL_XBOX_SERIES,
     XCP_CTRL_DUALSENSE,
     XCP_CTRL_SWITCH_PRO,
-    XCP_CTRL_HID_GENERIC
+    XCP_CTRL_HID_GENERIC,
+    XCP_CTRL_XBOX360_WIRELESS
 } xcp_controller_type;
 
 /* Human readable name of a controller type (never NULL). */
@@ -30,6 +32,9 @@ const char *xcp_controller_type_name(xcp_controller_type type);
  * Xbox 360 wired controller - 20 byte input report
  * ---------------------------------------------------------------------- */
 #define XCP_XBOX360_REPORT_SIZE 20
+#define XCP_XBOX360_WIRELESS_PREFIX 4u
+/* Return 1 for input, -1 for explicit pad removal, 0 for other frames. */
+int xcp_xbox360_wireless_frame(const uint8_t *buf, size_t len);
 
 typedef struct __attribute__((packed)) {
     uint8_t msg_type;       /* [0]  always 0x00 */
@@ -254,6 +259,9 @@ typedef struct __attribute__((packed)) {
 #define XCP_DUALSENSE_REPORT_ID   0x01u
 #define XCP_DUALSENSE_REPORT_SIZE 64u
 #define XCP_DUALSENSE_MIN_SIZE    11u
+
+/* USB transport framing, stricter than the decoder's basic input prefix. */
+int xcp_dualsense_usb_input(const uint8_t *report, size_t len);
 
 typedef struct __attribute__((packed)) {
     uint8_t report_id;      /* [0]  0x01 */

@@ -1,0 +1,6 @@
+[AnyController] payload 1.2.0 starting
+[AnyController] firmware 11.00
+[AnyController] config: loaded /data/AnyController.ini (revision 4743CED0, deadzone 15, trigger 30)
+[AnyController] virtual pad created
+[AnyController] opened 045E:028E (Xbox 360)
+[AnyController] pad ready

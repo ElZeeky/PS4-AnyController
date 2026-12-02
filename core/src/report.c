@@ -12,6 +12,7 @@ const char *xcp_controller_type_name(xcp_controller_type type)
 {
     switch (type) {
     case XCP_CTRL_XBOX360:     return "Xbox 360";
+    case XCP_CTRL_XBOX360_WIRELESS: return "Xbox 360 wireless receiver";
     case XCP_CTRL_XBOXONE:     return "Xbox One";
     case XCP_CTRL_XBOX_SERIES: return "Xbox Series";
     case XCP_CTRL_SWITCH:      return "Switch (PDP)";
@@ -21,6 +22,14 @@ const char *xcp_controller_type_name(xcp_controller_type type)
     case XCP_CTRL_NONE:
     default:                   return "none";
     }
+}
+
+int xcp_xbox360_wireless_frame(const uint8_t *buf, size_t len)
+{
+    if (!buf || len < 2) return 0;
+    if ((buf[0] & 0x08u) && !(buf[1] & 0x80u)) return -1;
+    if (len < XCP_XBOX360_WIRELESS_PREFIX + XCP_XBOX360_REPORT_SIZE || buf[1] != 1u) return 0;
+    return buf[4] == 0 && buf[5] == XCP_XBOX360_REPORT_SIZE;
 }
 
 static const uint16_t g_xboxone_pids[] = {
@@ -72,6 +81,12 @@ int xcp_is_dualsense_pid(uint16_t pid)
     return pid == XCP_PID_DUALSENSE || pid == XCP_PID_DUALSENSE_EDGE;
 }
 
+int xcp_dualsense_usb_input(const uint8_t *report, size_t len)
+{
+    return report && len == XCP_DUALSENSE_REPORT_SIZE &&
+           report[0] == XCP_DUALSENSE_REPORT_ID;
+}
+
 int xcp_is_pdp_switch_pid(uint16_t pid)
 {
     unsigned i;
@@ -85,9 +100,7 @@ xcp_controller_type xcp_controller_type_for_ids(uint16_t vid, uint16_t pid)
 {
     if (vid == XCP_VID_MICROSOFT) {
         if (pid == XCP_PID_XBOX360) return XCP_CTRL_XBOX360;
-        /* The wireless receiver speaks a different, framed protocol that no
-         * decoder here understands. Claiming it as GIP opens the device and
-         * then reads nothing, so report it as unsupported instead. */
+        /* Require its actual USB interface before selecting the receiver. */
         if (pid == XCP_PID_360_WLESS) return XCP_CTRL_NONE;
         if (xcp_is_xbox_series_pid(pid)) return XCP_CTRL_XBOX_SERIES;
         /* Anything else Microsoft is treated as GIP: third-party pads
@@ -123,6 +136,9 @@ xcp_controller_type xcp_controller_type_for_interface(uint16_t vid, uint16_t pid
                                                       int has_interrupt_in)
 {
     xcp_controller_type by_id = xcp_controller_type_for_ids(vid, pid);
+    if (vid == XCP_VID_MICROSOFT && pid == XCP_PID_360_WLESS)
+        return has_interrupt_in && iface_class == 0xFFu && iface_subclass == 0x5Du &&
+               iface_protocol == 0x81u ? XCP_CTRL_XBOX360_WIRELESS : XCP_CTRL_NONE;
 
     /*
      * Sony's pads are the console's, except the DualSense we already know.

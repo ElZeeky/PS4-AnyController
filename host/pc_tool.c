@@ -23,6 +23,7 @@
 #include "xinput_backend.h"
 
 #include "xcp/pad_mock.h"
+#include "xcp/hid_generic.h"
 #include "xcp/report_pack.h"
 #include "xcp/router.h"
 #include "xcp/translate.h"
@@ -313,7 +314,7 @@ static int xcp_is_known_unsupported_pad(uint16_t vid, uint16_t pid)
            pid == 0x0268u;
 }
 
-static int cmd_play(const char *path)
+static int cmd_play(const char *path, const char *descriptor)
 {
     FILE  *f;
     char   line[XCP_MAX_LINE];
@@ -328,9 +329,30 @@ static int cmd_play(const char *path)
     uint8_t  rx_min = 255, rx_max = 0;
     uint8_t  ry_min = 255, ry_max = 0;
     uint8_t  lt_peak = 0, rt_peak = 0;
-    xcp_controller_type forced = XCP_CTRL_NONE;
     uint16_t header_vid = 0;
     uint16_t header_pid = 0;
+    xcp_hid_map hid_map;
+    xcp_pad_state hid_state;
+    xcp_hid_button_state hid_buttons = {0};
+
+    if (descriptor) {
+        uint8_t bytes[4096];
+        FILE *desc = fopen(descriptor, "rb");
+        if (!desc) {
+            fprintf(stderr, "cannot open descriptor %s\n", descriptor);
+            return 1;
+        }
+        size_t length = fread(bytes, 1, sizeof(bytes), desc);
+        int valid = fgetc(desc) == EOF && !ferror(desc) &&
+                    xcp_hid_parse_descriptor(bytes, length, 0, 0, &hid_map);
+        fclose(desc);
+        if (!valid) {
+            fprintf(stderr, "invalid, oversized or non-gamepad HID descriptor\n");
+            return 1;
+        }
+        memset(&hid_state, 0, sizeof(hid_state));
+        xcp_pad_state_centre_sticks(&hid_state);
+    }
 
     f = fopen(path, "r");
     if (!f) {
@@ -360,6 +382,7 @@ static int cmd_play(const char *path)
         if (parse_opened_line(line, &header_vid, &header_pid)) {
             continue;
         }
+        if (!strncmp(line,"xcp:",4) && strncmp(line,"xcp: xcpcapture ",16)) continue;
 
         if (!parse_dump_line(line, buf, sizeof(buf), &len,
                              label, sizeof(label))) {
@@ -380,8 +403,8 @@ static int cmd_play(const char *path)
          * starts with 0x01 and would otherwise decode as a DualSense. An
          * unknown id pair is a new pad, so guess from the bytes and say so.
          */
-        if (forced != XCP_CTRL_NONE) {
-            type = forced;
+        if (descriptor) {
+            type = XCP_CTRL_HID_GENERIC;
         } else {
             xcp_controller_type hint =
                 xcp_controller_type_for_ids(header_vid, header_pid);
@@ -415,8 +438,7 @@ static int cmd_play(const char *path)
                 }
                 if (xcp_report_looks_valid(XCP_CTRL_XBOX360, buf, len)) {
                     type = XCP_CTRL_XBOX360;
-                } else if (xcp_report_looks_valid(XCP_CTRL_DUALSENSE, buf,
-                                                  len)) {
+                } else if (xcp_dualsense_usb_input(buf, len)) {
                     type = XCP_CTRL_DUALSENSE;
                 } else if (xcp_report_looks_valid(XCP_CTRL_XBOXONE, buf,
                                                   len)) {
@@ -432,15 +454,15 @@ static int cmd_play(const char *path)
                     printf("  %-*.*s %2zu bytes  REJECTED (no protocol "
                            "matches; Xbox 360 %d, Xbox One/Series %d, "
                            "Switch PDP %d, Switch Pro >= %d, "
-                           "DualSense >= %d)\n",
+                           "DualSense USB %d)\n",
                            XCP_LABEL_WIDTH, XCP_LABEL_WIDTH, label, len,
                            XCP_XBOX360_REPORT_SIZE, XCP_XBOXONE_REPORT_SIZE,
                            XCP_SWITCH_REPORT_SIZE, XCP_SWITCH_PRO_MIN_SIZE,
-                           XCP_DUALSENSE_MIN_SIZE);
+                           XCP_DUALSENSE_REPORT_SIZE);
                     if (have_header_ids && !warned_generic) {
                         printf("      note: a Generic HID/D-Input capture "
-                               "needs its report descriptor; --play cannot "
-                               "rebuild that map from the report bytes.\n");
+                               "needs its binary report descriptor. Pass it "
+                               "with --descriptor.\n");
                         warned_generic = 1;
                     }
                     rejected++;
@@ -449,12 +471,16 @@ static int cmd_play(const char *path)
             }
         }
 
-        if (!xcp_decode(type, buf, len, NULL, &s)) {
+        int ok = descriptor
+                 ? xcp_hid_decode_tracked(&hid_map, buf, len, &hid_state, &hid_buttons)
+                 : xcp_decode(type, buf, len, NULL, &s);
+        if (!ok) {
             printf("  %-*.*s %2zu bytes  REJECTED by %s\n",
                    XCP_LABEL_WIDTH, XCP_LABEL_WIDTH, label, len, type_label(type));
             rejected++;
             continue;
         }
+        if (descriptor) s = hid_state;
 
         printf("  [%s] ", type_label(type));
         print_state(&s, label);
@@ -973,6 +999,7 @@ static void usage(void)
     printf("  --list                 show attached HID/USB devices and what we make of them\n");
     printf("  --selftest             run synthetic reports through core + router\n");
     printf("  --play FILE            decode a hex report dump\n");
+    printf("  --play FILE --descriptor FILE   replay Generic HID with a binary descriptor\n");
     printf("  --mock                 print the player-1 policy decisions\n");
     printf("  --live [SECONDS]       read the real controller (needs a backend)\n");
     printf("  --help\n");
@@ -995,7 +1022,7 @@ int main(int argc, char **argv)
             return 1;
         }
         printf("\nAnalyzing the capture...\n");
-        return cmd_play(path);
+        return cmd_play(path, NULL);
     }
     if (strcmp(cmd, "--capture") == 0) {
         char path[1024];
@@ -1019,11 +1046,11 @@ int main(int argc, char **argv)
         return cmd_mock();
     }
     if (strcmp(cmd, "--play") == 0) {
-        if (argc < 3) {
-            fprintf(stderr, "--play needs a file argument\n");
+        if (argc != 3 && (argc != 5 || strcmp(argv[3], "--descriptor"))) {
+            fprintf(stderr, "usage: --play FILE [--descriptor FILE]\n");
             return 1;
         }
-        return cmd_play(argv[2]);
+        return cmd_play(argv[2], argc == 5 ? argv[4] : NULL);
     }
     if (strcmp(cmd, "--live") == 0) {
         int seconds = argc > 2 ? atoi(argv[2]) : 10;

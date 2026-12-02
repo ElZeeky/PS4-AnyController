@@ -1,0 +1,15 @@
+XCPDIAG 1
+SECTION summary.txt 103 85c16a5fe7d8df446ee2ee8d2f5725363d34ff46baf91fe721c0f8d3a01ea75a
+Synthetic support example
+Case: reports-missing
+Observation: USB device selected without decoded input
+SECTION companion.jsonl 85 c34f7afc525718b921d0d20445c597fe5f4a11e134f79ba98cd19329be0d116f
+{"schema":1,"session":1,"seq":1,"mono_us":1200,"event":"diagnostics.open","value":0}
+SECTION payload.txt 80 b43b7fabdcf3d0ec79950830af9664602490b68c8b20beef46a3c3ba22d38ca1
+Source: synthetic payload status
+ids=045E:028E
+connection_reports=0
+pad=pending
+SECTION transport.txt 17 a28d9d39145aa694438d8207444fc504f364280071aa26c388c00bc9d28c2546
+USB read timeout
+END
